@@ -1,0 +1,6 @@
+{
+  "name": "Continue",
+  "description": "An offline handheld-console save slot app for resuming activities with one thumb, a two-minute on-ramp, calm history, local photos, and duplicate-free JSON backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

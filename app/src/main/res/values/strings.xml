@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Continue</string>
+    <string name="brand_header">CONTINUE</string>
+    <string name="offline_badge">AIRPLANE-SAFE · NO NETWORK</string>
+    <string name="resume_action">RESUME</string>
+    <string name="resume_with_timer">RESUME  2:00</string>
+    <string name="keep_going">KEEP GOING</string>
+    <string name="save_and_leave">SAVE &amp; LEAVE</string>
+    <string name="save_slot">SAVE</string>
+    <string name="cancel">CANCEL</string>
+    <string name="done">DONE</string>
+    <string name="close">CLOSE</string>
+    <string name="easiest_reentry_label">EASIEST RE-ENTRY</string>
+    <string name="next_move_label">NEXT PHYSICAL MOVE</string>
+    <string name="last_did_label">LAST TIME</string>
+    <string name="easy_start_label">EASY START</string>
+    <string name="backup_excludes_photos">Text only — local reference photos are excluded from JSON backups and stay on this device.</string>
+    <string name="export_json">Export JSON backup</string>
+    <string name="import_json">Import JSON backup</string>
+    <string name="history_title">HISTORY</string>
+    <string name="slots_title">SAVE SLOTS</string>
+    <string name="settings_title">SETTINGS</string>
+    <string name="add_photo">Add photo</string>
+    <string name="change_photo">Change photo</string>
+    <string name="remove_photo">Remove photo</string>
+</resources>

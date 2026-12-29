@@ -1,0 +1,78 @@
+package com.example.ui.theme
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+@Immutable
+data class LcdPalette(
+    val screen: Color = LcdButter,
+    val screenBright: Color = LcdButterBright,
+    val panel: Color = LcdOchre,
+    val panelDeep: Color = LcdOchreDeep,
+    val dotGhost: Color = LcdDotGhost,
+    val border: Color = LcdBorder,
+    val ink: Color = LcdInk,
+    val inkSoft: Color = LcdInkSoft,
+    val inkMuted: Color = LcdInkMuted,
+    val oliveTop: Color = OliveKeyTop,
+    val oliveHighlight: Color = OliveKeyHighlight,
+    val oliveShadow: Color = OliveKeyShadow,
+    val olivePressed: Color = OliveKeyPressed,
+    val oliveInk: Color = OliveKeyInk,
+    val sandTop: Color = SandKeyTop,
+    val sandHighlight: Color = SandKeyHighlight,
+    val sandShadow: Color = SandKeyShadow,
+    val sandPressed: Color = SandKeyPressed,
+    val accent: Color = UmberAccent,
+    val reentrySurface: Color = UmberTint,
+    val sageTint: Color = SageHighlight
+)
+
+val LocalLcdPalette = staticCompositionLocalOf { LcdPalette() }
+
+private val ContinueColorScheme = lightColorScheme(
+    primary = OliveKeyTop,
+    onPrimary = OliveKeyInk,
+    primaryContainer = SageHighlight,
+    onPrimaryContainer = LcdInk,
+    secondary = UmberAccent,
+    onSecondary = OliveKeyInk,
+    secondaryContainer = LcdOchre,
+    onSecondaryContainer = LcdInk,
+    tertiary = LcdInkSoft,
+    onTertiary = LcdButterBright,
+    background = LcdButter,
+    onBackground = LcdInk,
+    surface = LcdButter,
+    onSurface = LcdInk,
+    surfaceVariant = LcdOchre,
+    onSurfaceVariant = LcdInkSoft,
+    outline = LcdBorder,
+    outlineVariant = LcdDotGhost
+)
+
+private val ContinueShapes = Shapes(
+    small = RoundedCornerShape(4.dp),
+    medium = RoundedCornerShape(6.dp),
+    large = RoundedCornerShape(8.dp)
+)
+
+@Composable
+fun ContinueTheme(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalLcdPalette provides LcdPalette()) {
+        MaterialTheme(
+            colorScheme = ContinueColorScheme,
+            typography = ContinueTypography,
+            shapes = ContinueShapes,
+            content = content
+        )
+    }
+}
