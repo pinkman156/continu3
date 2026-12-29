@@ -12,6 +12,7 @@ import com.example.data.ContinueDatabase
 import com.example.data.ContinueRepository
 import com.example.data.GapCalculator
 import com.example.data.LocalPhotoStats
+import com.example.data.OverviewSortMode
 import com.example.data.PhotoStorage
 import com.example.data.SessionPhase
 import com.example.data.SessionRecordEntity
@@ -24,11 +25,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class ConsoleScreen {
-    HOME,
+    OVERVIEW,
+    SLOT_DETAIL,
     HISTORY,
     SLOTS,
     SETTINGS
@@ -43,9 +46,14 @@ data class SlotEditorState(
     val lastDid: String = ""
 )
 
+data class UndoArchivePayload(
+    val slotId: String,
+    val previousSelectedSlotId: String?
+)
+
 data class ContinueUiState(
     val isLoading: Boolean = true,
-    val currentScreen: ConsoleScreen = ConsoleScreen.HOME,
+    val currentScreen: ConsoleScreen = ConsoleScreen.OVERVIEW,
     val allSlots: List<SlotEntity> = emptyList(),
     val activeSlots: List<SlotEntity> = emptyList(),
     val archivedSlots: List<SlotEntity> = emptyList(),
@@ -61,9 +69,27 @@ data class ContinueUiState(
     val photoViewerSlotId: String? = null,
     val photoStats: LocalPhotoStats = LocalPhotoStats(0, 0L),
     val statusMessage: String? = null,
+    val statusActionLabel: String? = null,
+    val undoArchivePayload: UndoArchivePayload? = null,
     val lastImportMessage: String? = null,
     val lastImportIsError: Boolean = false
 ) {
+    val sortedActiveSlots: List<SlotEntity>
+        get() = when (settings.overviewSortMode) {
+            OverviewSortMode.RECENT -> activeSlots.sortedWith(
+                compareByDescending<SlotEntity> { it.lastSavedAtEpochMs ?: Long.MIN_VALUE }
+                    .thenBy { it.sortOrder }
+            )
+            OverviewSortMode.QUIET -> activeSlots.sortedWith(
+                compareBy<SlotEntity> { it.lastSavedAtEpochMs ?: Long.MAX_VALUE }
+                    .thenBy { it.sortOrder }
+            )
+            else -> activeSlots.sortedWith(
+                compareBy<SlotEntity> { it.sortOrder }
+                    .thenBy { it.createdAtEpochMs }
+            )
+        }
+
     val selectedSlotIndex: Int
         get() = selectedSlot?.let { sel -> activeSlots.indexOfFirst { it.id == sel.id } } ?: -1
 
@@ -106,7 +132,7 @@ data class ContinueUiState(
 }
 
 private data class TransientUiState(
-    val currentScreen: ConsoleScreen = ConsoleScreen.HOME,
+    val currentScreen: ConsoleScreen = ConsoleScreen.OVERVIEW,
     val historyFilterSlotId: String? = null,
     val nowEpochMs: Long = 0L,
     val isSaveSheetVisible: Boolean = false,
@@ -115,9 +141,12 @@ private data class TransientUiState(
     val photoViewerSlotId: String? = null,
     val photoStats: LocalPhotoStats = LocalPhotoStats(0, 0L),
     val statusMessage: String? = null,
+    val statusActionLabel: String? = null,
+    val undoArchivePayload: UndoArchivePayload? = null,
     val lastImportMessage: String? = null,
     val lastImportIsError: Boolean = false,
-    val initialized: Boolean = false
+    val initialized: Boolean = false,
+    val hasResolvedInitialRoute: Boolean = false
 )
 
 class ContinueViewModel(
@@ -131,6 +160,7 @@ class ContinueViewModel(
         TransientUiState(nowEpochMs = timeProvider.nowEpochMs())
     )
     private var tickerJob: Job? = null
+    private var lastChimedSessionStartMs: Long? = null
 
     val uiState: StateFlow<ContinueUiState> = combine(
         repository.allSlots,
@@ -142,9 +172,10 @@ class ContinueViewModel(
         val activeSlots = allSlots.filter { !it.isArchived }
         val archivedSlots = allSlots.filter { it.isArchived }
         val selectedSlot = when {
-            activeSession != null -> allSlots.firstOrNull { it.id == activeSession.slotId }
-                ?: activeSlots.firstOrNull { it.id == settings.selectedSlotId }
-                ?: activeSlots.firstOrNull()
+            activeSession != null && ui.currentScreen == ConsoleScreen.SLOT_DETAIL ->
+                allSlots.firstOrNull { it.id == settings.selectedSlotId }
+                    ?: allSlots.firstOrNull { it.id == activeSession.slotId }
+                    ?: activeSlots.firstOrNull()
             else -> activeSlots.firstOrNull { it.id == settings.selectedSlotId }
                 ?: activeSlots.firstOrNull()
         }
@@ -167,6 +198,8 @@ class ContinueViewModel(
             photoViewerSlotId = ui.photoViewerSlotId,
             photoStats = ui.photoStats,
             statusMessage = ui.statusMessage,
+            statusActionLabel = ui.statusActionLabel,
+            undoArchivePayload = ui.undoArchivePayload,
             lastImportMessage = ui.lastImportMessage,
             lastImportIsError = ui.lastImportIsError
         )
@@ -180,8 +213,18 @@ class ContinueViewModel(
         viewModelScope.launch {
             repository.ensureInitialized()
             val stats = photoStorage.getLocalPhotoStats()
+            val persistedTimer = repository.activeSession.first()
+            // Reopen directly into a running timer; otherwise land on the all-slots overview.
+            val startScreen = if (persistedTimer != null) {
+                repository.selectSlot(persistedTimer.slotId)
+                ConsoleScreen.SLOT_DETAIL
+            } else {
+                ConsoleScreen.OVERVIEW
+            }
             transient.value = transient.value.copy(
                 initialized = true,
+                hasResolvedInitialRoute = true,
+                currentScreen = startScreen,
                 nowEpochMs = timeProvider.nowEpochMs(),
                 photoStats = stats
             )
@@ -208,13 +251,23 @@ class ContinueViewModel(
         }
     }
 
+    fun shouldPlayOnRampCue(sessionStartedAtMs: Long): Boolean {
+        if (lastChimedSessionStartMs == sessionStartedAtMs) return false
+        lastChimedSessionStartMs = sessionStartedAtMs
+        return true
+    }
+
     fun refreshClock() {
         transient.value = transient.value.copy(nowEpochMs = timeProvider.nowEpochMs())
     }
 
     fun navigateTo(screen: ConsoleScreen) {
         val filter = if (screen == ConsoleScreen.HISTORY) {
-            uiState.value.selectedSlot?.id
+            if (transient.value.currentScreen == ConsoleScreen.SLOT_DETAIL) {
+                uiState.value.selectedSlot?.id
+            } else {
+                null
+            }
         } else {
             transient.value.historyFilterSlotId
         }
@@ -231,37 +284,78 @@ class ContinueViewModel(
     }
 
     fun navigateHome() {
-        transient.value = transient.value.copy(currentScreen = ConsoleScreen.HOME)
+        transient.value = transient.value.copy(currentScreen = ConsoleScreen.OVERVIEW)
+    }
+
+    fun returnToActiveTimer() {
+        val session = uiState.value.activeSession ?: return
+        viewModelScope.launch {
+            repository.selectSlot(session.slotId)
+            transient.value = transient.value.copy(
+                currentScreen = ConsoleScreen.SLOT_DETAIL,
+                nowEpochMs = timeProvider.nowEpochMs()
+            )
+        }
     }
 
     fun setHistoryFilter(slotId: String?) {
         transient.value = transient.value.copy(historyFilterSlotId = slotId)
     }
 
+    fun setOverviewSortMode(mode: String) {
+        viewModelScope.launch {
+            repository.setOverviewSortMode(mode)
+        }
+    }
+
+    fun setNightAmberMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNightAmberMode(enabled)
+        }
+    }
+
+    fun setOnRampChimeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setOnRampChimeEnabled(enabled)
+        }
+    }
+
     fun selectSlot(slotId: String) {
         viewModelScope.launch {
             repository.selectSlot(slotId)
             transient.value = transient.value.copy(
-                currentScreen = ConsoleScreen.HOME,
+                currentScreen = ConsoleScreen.SLOT_DETAIL,
+                nowEpochMs = timeProvider.nowEpochMs()
+            )
+        }
+    }
+
+    fun quickResumeSlot(slotId: String) {
+        viewModelScope.launch {
+            val session = repository.startOnRamp(slotId)
+            if (lastChimedSessionStartMs == session.startedAtEpochMs) {
+                lastChimedSessionStartMs = null
+            }
+            transient.value = transient.value.copy(
+                currentScreen = ConsoleScreen.SLOT_DETAIL,
                 nowEpochMs = timeProvider.nowEpochMs()
             )
         }
     }
 
     fun selectAdjacentSlot(delta: Int) {
-        val list = uiState.value.activeSlots
+        val list = uiState.value.sortedActiveSlots
         if (list.size <= 1) return
-        val currentIdx = uiState.value.selectedSlotIndex.coerceAtLeast(0)
+        val currentIdx = uiState.value.selectedSlot?.let { sel ->
+            list.indexOfFirst { it.id == sel.id }
+        }?.coerceAtLeast(0) ?: 0
         val nextIdx = (currentIdx + delta + list.size) % list.size
         selectSlot(list[nextIdx].id)
     }
 
     fun startResumeOnRamp() {
         val slot = uiState.value.selectedSlot ?: return
-        viewModelScope.launch {
-            repository.startOnRamp(slot.id)
-            transient.value = transient.value.copy(nowEpochMs = timeProvider.nowEpochMs())
-        }
+        quickResumeSlot(slot.id)
     }
 
     fun keepGoing() {
@@ -283,7 +377,9 @@ class ContinueViewModel(
             repository.cancelActiveSession()
             transient.value = transient.value.copy(
                 nowEpochMs = timeProvider.nowEpochMs(),
-                statusMessage = "Timer cleared. Save slot unchanged."
+                statusMessage = "Timer cleared. Save slot unchanged.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -321,7 +417,9 @@ class ContinueViewModel(
                 isSaveSheetVisible = false,
                 saveSheetSlotId = null,
                 nowEpochMs = timeProvider.nowEpochMs(),
-                statusMessage = if (saved != null) "Saved." else "Could not save slot."
+                statusMessage = if (saved != null) "Saved." else "Could not save slot.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -372,8 +470,10 @@ class ContinueViewModel(
                 )
                 transient.value = transient.value.copy(
                     editorState = null,
-                    currentScreen = ConsoleScreen.HOME,
-                    statusMessage = "Slot created."
+                    currentScreen = ConsoleScreen.SLOT_DETAIL,
+                    statusMessage = "Slot created.",
+                    statusActionLabel = null,
+                    undoArchivePayload = null
                 )
             } else {
                 repository.updateSlotDetails(
@@ -386,17 +486,52 @@ class ContinueViewModel(
                 )
                 transient.value = transient.value.copy(
                     editorState = null,
-                    statusMessage = "Slot updated."
+                    statusMessage = "Slot updated.",
+                    statusActionLabel = null,
+                    undoArchivePayload = null
                 )
             }
         }
     }
 
+    fun moveSlotUp(slotId: String) {
+        viewModelScope.launch {
+            repository.moveActiveSlot(slotId, -1)
+        }
+    }
+
+    fun moveSlotDown(slotId: String) {
+        viewModelScope.launch {
+            repository.moveActiveSlot(slotId, +1)
+        }
+    }
+
     fun archiveSlot(slotId: String) {
+        val prevSelected = uiState.value.settings.selectedSlotId
         viewModelScope.launch {
             repository.archiveSlot(slotId)
             transient.value = transient.value.copy(
-                statusMessage = "Slot archived. History preserved."
+                statusMessage = "Slot archived. History preserved.",
+                statusActionLabel = "UNDO",
+                undoArchivePayload = UndoArchivePayload(
+                    slotId = slotId,
+                    previousSelectedSlotId = prevSelected
+                )
+            )
+        }
+    }
+
+    fun undoLastArchive() {
+        val payload = transient.value.undoArchivePayload ?: return
+        viewModelScope.launch {
+            repository.restoreSlot(payload.slotId)
+            if (payload.previousSelectedSlotId != null) {
+                repository.selectSlot(payload.previousSelectedSlotId)
+            }
+            transient.value = transient.value.copy(
+                statusMessage = "Slot restored.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -405,7 +540,9 @@ class ContinueViewModel(
         viewModelScope.launch {
             repository.restoreSlot(slotId)
             transient.value = transient.value.copy(
-                statusMessage = "Slot restored."
+                statusMessage = "Slot restored.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -414,7 +551,9 @@ class ContinueViewModel(
         viewModelScope.launch {
             repository.updateGapThresholdDays(days)
             transient.value = transient.value.copy(
-                statusMessage = "Gap threshold set to $days day${if (days == 1) "" else "s"}."
+                statusMessage = "Gap threshold set to $days day${if (days == 1) "" else "s"}.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -424,7 +563,9 @@ class ContinueViewModel(
             val savedFileName = photoStorage.copyFromPickerUri(uri, slotId)
             if (savedFileName == null) {
                 transient.value = transient.value.copy(
-                    statusMessage = "Could not copy that photo."
+                    statusMessage = "Could not copy that photo.",
+                    statusActionLabel = null,
+                    undoArchivePayload = null
                 )
                 return@launch
             }
@@ -434,7 +575,9 @@ class ContinueViewModel(
             }
             transient.value = transient.value.copy(
                 photoStats = photoStorage.getLocalPhotoStats(),
-                statusMessage = "Photo saved locally."
+                statusMessage = "Photo saved locally.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -446,7 +589,9 @@ class ContinueViewModel(
             transient.value = transient.value.copy(
                 photoViewerSlotId = null,
                 photoStats = photoStorage.getLocalPhotoStats(),
-                statusMessage = "Photo removed."
+                statusMessage = "Photo removed.",
+                statusActionLabel = null,
+                undoArchivePayload = null
             )
         }
     }
@@ -466,14 +611,19 @@ class ContinueViewModel(
                 getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
                 } ?: throw IllegalStateException("Unable to open destination file.")
+                repository.recordSuccessfulExport()
                 transient.value = transient.value.copy(
                     statusMessage = "Text backup exported. Photos stay on device.",
+                    statusActionLabel = null,
+                    undoArchivePayload = null,
                     lastImportMessage = "Exported versioned JSON backup (text only, photos excluded).",
                     lastImportIsError = false
                 )
             } catch (e: Exception) {
                 transient.value = transient.value.copy(
                     statusMessage = "Export failed: ${e.message ?: "unknown error"}",
+                    statusActionLabel = null,
+                    undoArchivePayload = null,
                     lastImportMessage = "Export failed: ${e.message ?: "unknown error"}",
                     lastImportIsError = true
                 )
@@ -493,6 +643,8 @@ class ContinueViewModel(
                         val msg = summary.toUserMessage()
                         transient.value = transient.value.copy(
                             statusMessage = msg,
+                            statusActionLabel = null,
+                            undoArchivePayload = null,
                             lastImportMessage = msg,
                             lastImportIsError = false,
                             nowEpochMs = timeProvider.nowEpochMs()
@@ -502,6 +654,8 @@ class ContinueViewModel(
                         val msg = err.message ?: "Invalid backup file."
                         transient.value = transient.value.copy(
                             statusMessage = msg,
+                            statusActionLabel = null,
+                            undoArchivePayload = null,
                             lastImportMessage = msg,
                             lastImportIsError = true
                         )
@@ -511,6 +665,8 @@ class ContinueViewModel(
                 val msg = "Import failed: ${e.message ?: "could not read file"}"
                 transient.value = transient.value.copy(
                     statusMessage = msg,
+                    statusActionLabel = null,
+                    undoArchivePayload = null,
                     lastImportMessage = msg,
                     lastImportIsError = true
                 )
@@ -519,7 +675,11 @@ class ContinueViewModel(
     }
 
     fun consumeStatusMessage() {
-        transient.value = transient.value.copy(statusMessage = null)
+        transient.value = transient.value.copy(
+            statusMessage = null,
+            statusActionLabel = null,
+            undoArchivePayload = null
+        )
     }
 
     class Factory(private val application: Application) : ViewModelProvider.Factory {

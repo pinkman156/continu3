@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,12 +27,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
@@ -46,6 +48,7 @@ import com.example.ui.components.OliveConsoleKey
 import com.example.ui.components.PixelIcon
 import com.example.ui.components.PixelSprites
 import com.example.ui.theme.LocalLcdPalette
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +61,7 @@ fun SaveSessionSheet(
 ) {
     val palette = LocalLcdPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val nextMoveFocusRequester = remember { FocusRequester() }
 
     // Prefill previous next move and highlight it so typing one sentence immediately replaces it.
     var nextMoveValue by remember(slot.id, slot.nextMove) {
@@ -71,6 +75,11 @@ fun SaveSessionSheet(
     var whatIDid by remember(slot.id) { mutableStateOf("") }
     var showEasiestField by remember(slot.id) { mutableStateOf(false) }
     var easiestAction by remember(slot.id, slot.easiestAction) { mutableStateOf(slot.easiestAction) }
+
+    LaunchedEffect(slot.id) {
+        delay(120L)
+        runCatching { nextMoveFocusRequester.requestFocus() }
+    }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = palette.ink,
@@ -128,7 +137,7 @@ fun SaveSessionSheet(
                 )
             }
 
-            // Primary 10-second field: next physical move prefilled & ready to replace in one sentence
+            // Primary 10-second field: auto-focused & prefilled with quick Keep/Clear chips
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -137,26 +146,56 @@ fun SaveSessionSheet(
                 Text(
                     text = "NEXT PHYSICAL MOVE",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.inkSoft
+                    color = palette.inkSoft,
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clickable(
-                            role = Role.Button,
-                            onClick = { nextMoveValue = TextFieldValue("") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    nextMoveValue = TextFieldValue(
+                                        text = slot.nextMove,
+                                        selection = TextRange(slot.nextMove.length)
+                                    )
+                                }
+                            )
+                            .testTag("keep_same_move_button"),
+                        color = palette.panel,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, palette.border)
+                    ) {
+                        Text(
+                            text = "KEEP",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.ink,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
-                        .testTag("clear_next_move_button"),
-                    color = palette.panel,
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(1.dp, palette.border)
-                ) {
-                    Text(
-                        text = "CLEAR",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.ink,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    nextMoveValue = TextFieldValue("")
+                                    runCatching { nextMoveFocusRequester.requestFocus() }
+                                }
+                            )
+                            .testTag("clear_next_move_button"),
+                        color = palette.panel,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, palette.border)
+                    ) {
+                        Text(
+                            text = "CLEAR",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.ink,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
@@ -177,6 +216,7 @@ fun SaveSessionSheet(
                 colors = textFieldColors,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusRequester(nextMoveFocusRequester)
                     .testTag("save_next_move_input")
             )
 

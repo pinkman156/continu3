@@ -1,6 +1,9 @@
 package com.example
 
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,7 +16,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +28,9 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,12 +41,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.ConsoleScreen
 import com.example.ui.ContinueViewModel
 import com.example.ui.components.LcdScreenSurface
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.PhotoViewerDialog
 import com.example.ui.screens.SaveSessionSheet
 import com.example.ui.screens.SaveSlotScreen
@@ -52,6 +57,9 @@ import com.example.ui.screens.SlotEditorDialog
 import com.example.ui.screens.SlotsScreen
 import com.example.ui.theme.ContinueTheme
 import com.example.ui.theme.LocalLcdPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,7 +83,23 @@ class MainActivity : ComponentActivity() {
             )
         )
         setContent {
-            ContinueTheme {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val nightAmber = state.settings.nightAmberMode
+            LaunchedEffect(nightAmber) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (nightAmber) {
+                        SystemBarStyle.dark(Color.Transparent.toArgb())
+                    } else {
+                        SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
+                    },
+                    navigationBarStyle = if (nightAmber) {
+                        SystemBarStyle.dark(Color.Transparent.toArgb())
+                    } else {
+                        SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
+                    }
+                )
+            }
+            ContinueTheme(nightAmberMode = nightAmber) {
                 ContinueApp(viewModel = viewModel)
             }
         }
@@ -87,10 +111,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private suspend fun playSoftOnRampChime() = withContext(Dispatchers.Default) {
+    var toneGen: ToneGenerator? = null
+    try {
+        toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 45)
+        toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 120)
+        delay(170L)
+        toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 140)
+        delay(180L)
+    } catch (_: Exception) {
+        // Ignore on headless/muted audio configurations
+    } finally {
+        runCatching { toneGen?.release() }
+    }
+}
+
 @Composable
 private fun ContinueApp(viewModel: ContinueViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = LocalLcdPalette.current
+    val view = LocalView.current
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingPhotoSlotId by remember { mutableStateOf<String?>(null) }
 
@@ -130,10 +170,34 @@ private fun ContinueApp(viewModel: ContinueViewModel) {
         )
     }
 
-    LaunchedEffect(state.statusMessage) {
+    // Gentle one-shot haptic + optional soft retro chime when 2-minute on-ramp completes
+    val onRampSessionStart = state.activeSession?.startedAtEpochMs
+    val onRampDone = state.activeSessionOnRampDone
+    LaunchedEffect(onRampSessionStart, onRampDone) {
+        if (onRampSessionStart != null && onRampDone) {
+            if (viewModel.shouldPlayOnRampCue(onRampSessionStart)) {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                if (state.settings.onRampChimeEnabled) {
+                    playSoftOnRampChime()
+                }
+            }
+        }
+    }
+
+    // Status snackbar with optional UNDO action (e.g. after archiving a slot)
+    LaunchedEffect(state.statusMessage, state.statusActionLabel) {
         val message = state.statusMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
-        viewModel.consumeStatusMessage()
+        val actionLabel = state.statusActionLabel
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = actionLabel,
+            duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed && actionLabel == "UNDO") {
+            viewModel.undoLastArchive()
+        } else {
+            viewModel.consumeStatusMessage()
+        }
     }
 
     LcdScreenSurface {
@@ -150,7 +214,17 @@ private fun ContinueApp(viewModel: ContinueViewModel) {
                 modifier = Modifier.fillMaxSize()
             ) { screen ->
                 when (screen) {
-                    ConsoleScreen.HOME -> SaveSlotScreen(
+                    ConsoleScreen.OVERVIEW -> OverviewScreen(
+                        state = state,
+                        onOpenSlot = viewModel::selectSlot,
+                        onQuickResume = viewModel::quickResumeSlot,
+                        onReturnToActiveTimer = viewModel::returnToActiveTimer,
+                        onSetSortMode = viewModel::setOverviewSortMode,
+                        onCreateSlot = viewModel::openCreateSlotEditor,
+                        onNavigate = viewModel::navigateTo
+                    )
+
+                    ConsoleScreen.SLOT_DETAIL -> SaveSlotScreen(
                         state = state,
                         photoStorage = viewModel.photoStorage,
                         onResume = viewModel::startResumeOnRamp,
@@ -164,7 +238,8 @@ private fun ContinueApp(viewModel: ContinueViewModel) {
                         onOpenPhotoViewer = viewModel::openPhotoViewer,
                         onNavigate = viewModel::navigateTo,
                         onCreateSlot = viewModel::openCreateSlotEditor,
-                        onEditSlot = viewModel::openEditSlotEditor
+                        onEditSlot = viewModel::openEditSlotEditor,
+                        onBack = viewModel::navigateHome
                     )
 
                     ConsoleScreen.HISTORY -> HistoryScreen(
@@ -178,6 +253,8 @@ private fun ContinueApp(viewModel: ContinueViewModel) {
                         onSelectSlot = viewModel::selectSlot,
                         onCreateSlot = viewModel::openCreateSlotEditor,
                         onEditSlot = viewModel::openEditSlotEditor,
+                        onMoveUp = viewModel::moveSlotUp,
+                        onMoveDown = viewModel::moveSlotDown,
                         onArchiveSlot = viewModel::archiveSlot,
                         onRestoreSlot = viewModel::restoreSlot,
                         onBack = viewModel::navigateHome
@@ -186,6 +263,8 @@ private fun ContinueApp(viewModel: ContinueViewModel) {
                     ConsoleScreen.SETTINGS -> SettingsScreen(
                         state = state,
                         onUpdateGapDays = viewModel::updateGapThresholdDays,
+                        onSetNightAmberMode = viewModel::setNightAmberMode,
+                        onSetOnRampChimeEnabled = viewModel::setOnRampChimeEnabled,
                         onExportJson = {
                             val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                             exportLauncher.launch("continue-backup-$stamp.json")
@@ -207,13 +286,25 @@ private fun ContinueApp(viewModel: ContinueViewModel) {
             ) { data ->
                 Snackbar(
                     containerColor = palette.ink,
-                    contentColor = palette.oliveInk,
-                    shape = RoundedCornerShape(6.dp)
+                    contentColor = palette.screen,
+                    actionContentColor = palette.accent,
+                    shape = RoundedCornerShape(6.dp),
+                    action = data.visuals.actionLabel?.let { label ->
+                        {
+                            TextButton(onClick = { data.performAction() }) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.screenBright
+                                )
+                            }
+                        }
+                    }
                 ) {
                     Text(
                         text = data.visuals.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.oliveInk
+                        color = palette.screenBright
                     )
                 }
             }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -31,16 +33,22 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.ContinueUiState
 import com.example.ui.components.LcdPanel
 import com.example.ui.components.OliveConsoleKey
+import com.example.ui.components.PixelIcon
 import com.example.ui.components.PixelIconButton
 import com.example.ui.components.PixelRule
 import com.example.ui.components.PixelSprites
 import com.example.ui.components.SandConsoleKey
 import com.example.ui.theme.LocalLcdPalette
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
     state: ContinueUiState,
     onUpdateGapDays: (Int) -> Unit,
+    onSetNightAmberMode: (Boolean) -> Unit,
+    onSetOnRampChimeEnabled: (Boolean) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onBack: () -> Unit,
@@ -49,6 +57,7 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
     val palette = LocalLcdPalette.current
     val dayPresets = listOf(1, 2, 3, 5, 7, 14, 30)
+    val exportDateFormatter = remember { SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault()) }
 
     Column(
         modifier = modifier
@@ -64,7 +73,7 @@ fun SettingsScreen(
         ) {
             PixelIconButton(
                 sprite = PixelSprites.CHEVRON_LEFT,
-                contentDescription = "Back to save slot",
+                contentDescription = "Back to overview",
                 onClick = onBack,
                 modifier = Modifier.testTag("settings_back_button")
             )
@@ -75,7 +84,7 @@ fun SettingsScreen(
                     color = palette.ink
                 )
                 Text(
-                    text = "AIRPLANE-SAFE · NO NETWORK PERMISSION",
+                    text = "CONTINUE v1.1 · NO NETWORK PERMISSION",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkMuted
                 )
@@ -92,6 +101,127 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Spacer(modifier = Modifier.height(2.dp))
+
+            // LCD Display & Sound
+            LcdPanel(
+                containerColor = palette.panel.copy(alpha = 0.65f),
+                borderColor = palette.ink,
+                borderWidth = 1.5.dp,
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                Text(
+                    text = "LCD DISPLAY",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.ink
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isNight = state.settings.nightAmberMode
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                            .clickable(role = Role.Button) { onSetNightAmberMode(false) }
+                            .testTag("theme_day_butter_button"),
+                        color = if (!isNight) palette.oliveTop else palette.screenBright.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.5.dp, if (!isNight) palette.ink else palette.border)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "DAY BUTTER",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (!isNight) palette.oliveInk else palette.ink
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                            .clickable(role = Role.Button) { onSetNightAmberMode(true) }
+                            .testTag("theme_night_amber_button"),
+                        color = if (isNight) palette.oliveTop else palette.screenBright.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.5.dp, if (isNight) palette.ink else palette.border)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            PixelIcon(
+                                sprite = PixelSprites.MOON,
+                                contentDescription = null,
+                                size = 13.dp,
+                                tint = if (isNight) palette.oliveInk else palette.ink
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "WARM AMBER",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isNight) palette.oliveInk else palette.ink
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "2:00 ON-RAMP CHIME",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Soft retro beep + haptic pulse when 2 minutes finish.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSoft
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val chimeOn = state.settings.onRampChimeEnabled
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(role = Role.Button) { onSetOnRampChimeEnabled(!chimeOn) }
+                            .testTag("toggle_chime_button"),
+                        color = if (chimeOn) palette.oliveTop else palette.screenBright.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.5.dp, if (chimeOn) palette.ink else palette.border)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PixelIcon(
+                                sprite = PixelSprites.SOUND,
+                                contentDescription = null,
+                                size = 14.dp,
+                                tint = if (chimeOn) palette.oliveInk else palette.ink
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (chimeOn) "ON" else "MUTE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (chimeOn) palette.oliveInk else palette.ink
+                            )
+                        }
+                    }
+                }
+            }
 
             // Configurable gap threshold (default 3 days)
             LcdPanel(
@@ -148,6 +278,16 @@ fun SettingsScreen(
                     text = "VERSIONED JSON BACKUP (V1)",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.ink
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val lastBackupLabel = state.settings.lastExportedAtEpochMs?.let { ts ->
+                    "Last exported: ${exportDateFormatter.format(Date(ts))}"
+                } ?: "Last exported: never"
+                Text(
+                    text = lastBackupLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.inkSoft,
+                    modifier = Modifier.testTag("last_backup_date_text")
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -214,7 +354,7 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(14.dp)
             ) {
                 Text(
-                    text = "DEVICE STORAGE",
+                    text = "DEVICE STORAGE · CONTINUE v1.1",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.inkSoft
                 )

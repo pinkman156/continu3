@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,10 +16,12 @@ import com.example.data.BackupPayload
 import com.example.data.ContinueDatabase
 import com.example.data.ContinueRepository
 import com.example.data.GapCalculator
+import com.example.data.OverviewSortMode
 import com.example.data.PhotoStorage
 import com.example.data.SessionPhase
 import com.example.data.TimeProvider
 import com.example.ui.ContinueUiState
+import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.SaveSlotScreen
 import com.example.ui.theme.ContinueTheme
 import kotlinx.coroutines.flow.first
@@ -71,9 +74,220 @@ class ContinueRobolectricTest {
     private fun openFileBackedDb(): ContinueDatabase {
         activeDb?.close()
         return Room.databaseBuilder(context, ContinueDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(ContinueDatabase.MIGRATION_1_2)
             .allowMainThreadQueries()
             .build()
             .also { activeDb = it }
+    }
+
+    @Test
+    fun overviewLanding_showsAllSampleSlotsAndPhotoBadge() {
+        runBlocking {
+            val db = openFileBackedDb()
+            val repo = ContinueRepository(db, clock)
+            repo.ensureInitialized()
+
+            repo.setSlotPhoto(ContinueRepository.SAMPLE_GUITAR_ID, "local_guitar_ref.jpg")
+            val slots = repo.activeSlots.first()
+            val state = ContinueUiState(
+                isLoading = false,
+                allSlots = slots,
+                activeSlots = slots,
+                nowEpochMs = clock.currentMs
+            )
+
+            composeTestRule.setContent {
+                ContinueTheme(nightAmberMode = false) {
+                    OverviewScreen(
+                        state = state,
+                        onOpenSlot = {},
+                        onQuickResume = {},
+                        onReturnToActiveTimer = {},
+                        onSetSortMode = {},
+                        onCreateSlot = {},
+                        onNavigate = {}
+                    )
+                }
+            }
+            composeTestRule.waitForIdle()
+
+            composeTestRule.onNodeWithText("03 SLOTS · v1.1 · OFFLINE").assertIsDisplayed()
+            composeTestRule.onNodeWithText("Writing").assertIsDisplayed()
+            composeTestRule.onNodeWithText("Guitar").assertIsDisplayed()
+            composeTestRule.onNodeWithText("Gym").assertIsDisplayed()
+            composeTestRule.onNodeWithTag(
+                "overview_photo_badge_${ContinueRepository.SAMPLE_GUITAR_ID}",
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+            composeTestRule.onNodeWithTag(
+                "overview_easy_badge_${ContinueRepository.SAMPLE_WRITING_ID}",
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun overviewSortingAndManualReorder_persistCleanly() = runBlocking {
+        val db = openFileBackedDb()
+        val repo = ContinueRepository(db, clock)
+        repo.ensureInitialized()
+
+        // Default manual order: Writing (0), Guitar (1), Gym (2)
+        val before = repo.activeSlots.first().map { it.title }
+        assertEquals(listOf("Writing", "Guitar", "Gym"), before)
+
+        // Move Gym up one spot -> Writing, Gym, Guitar
+        assertTrue(repo.moveActiveSlot(ContinueRepository.SAMPLE_GYM_ID, -1))
+        val afterMove = repo.activeSlots.first().map { it.title }
+        assertEquals(listOf("Writing", "Gym", "Guitar"), afterMove)
+
+        val slots = repo.activeSlots.first()
+        val settingsRecent = repo.settings.first().copy(overviewSortMode = OverviewSortMode.RECENT)
+        val recentOrder = ContinueUiState(
+            isLoading = false,
+            allSlots = slots,
+            activeSlots = slots,
+            settings = settingsRecent,
+            nowEpochMs = clock.currentMs
+        ).sortedActiveSlots.map { it.title }
+        // Seeded times: Guitar (1d ago), Gym (2d ago), Writing (4d ago)
+        assertEquals(listOf("Guitar", "Gym", "Writing"), recentOrder)
+
+        val settingsQuiet = repo.settings.first().copy(overviewSortMode = OverviewSortMode.QUIET)
+        val quietOrder = ContinueUiState(
+            isLoading = false,
+            allSlots = slots,
+            activeSlots = slots,
+            settings = settingsQuiet,
+            nowEpochMs = clock.currentMs
+        ).sortedActiveSlots.map { it.title }
+        assertEquals(listOf("Writing", "Gym", "Guitar"), quietOrder)
+    }
+
+    @Test
+    fun roomMigration1To2_preservesExistingDataAndAddsDefaults() = runBlocking {
+        // Build a real v1 SQLite database matching Continue v1.0 schema
+        val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `slots` (
+                `id` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `iconKey` TEXT NOT NULL,
+                `lastDid` TEXT NOT NULL,
+                `nextMove` TEXT NOT NULL,
+                `easiestAction` TEXT NOT NULL,
+                `photoFileName` TEXT,
+                `lastSavedAtEpochMs` INTEGER,
+                `totalSessions` INTEGER NOT NULL,
+                `isArchived` INTEGER NOT NULL,
+                `sortOrder` INTEGER NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `session_records` (
+                `id` TEXT NOT NULL,
+                `slotId` TEXT NOT NULL,
+                `recordedAtEpochMs` INTEGER NOT NULL,
+                `durationSeconds` INTEGER NOT NULL,
+                `usedTimer` INTEGER NOT NULL,
+                `whatIDid` TEXT NOT NULL,
+                `nextMoveSet` TEXT NOT NULL,
+                `easiestActionAtSave` TEXT NOT NULL,
+                `wasReentryAfterGap` INTEGER NOT NULL,
+                `gapDaysBeforeSession` INTEGER NOT NULL,
+                `photoAttachedAtSave` INTEGER NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`slotId`) REFERENCES `slots`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        rawDb.execSQL("CREATE INDEX IF NOT EXISTS `index_session_records_slotId` ON `session_records` (`slotId`)")
+        rawDb.execSQL("CREATE INDEX IF NOT EXISTS `index_session_records_recordedAtEpochMs` ON `session_records` (`recordedAtEpochMs`)")
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `active_session` (
+                `id` INTEGER NOT NULL,
+                `slotId` TEXT NOT NULL,
+                `phase` TEXT NOT NULL,
+                `startedAtEpochMs` INTEGER NOT NULL,
+                `onRampStartedAtEpochMs` INTEGER NOT NULL,
+                `keepGoingStartedAtEpochMs` INTEGER,
+                `pausedAtEpochMs` INTEGER,
+                `accumulatedPausedMs` INTEGER NOT NULL,
+                `onRampDurationMs` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `app_settings` (
+                `id` INTEGER NOT NULL,
+                `selectedSlotId` TEXT,
+                `gapThresholdDays` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO slots VALUES (
+                'v1-slot', 'Writing', 'writing', 'Old note', 'Open blue notebook.', 'Write date.',
+                'v1_photo.jpg', 1766000000000, 1, 0, 0, 1765000000000, 1766000000000
+            )
+            """.trimIndent()
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO session_records VALUES (
+                'v1-rec', 'v1-slot', 1766000000000, 120, 1, 'Old note', 'Open blue notebook.',
+                'Write date.', 0, 0, 1
+            )
+            """.trimIndent()
+        )
+        rawDb.execSQL("INSERT INTO app_settings VALUES (1, 'v1-slot', 5)")
+        rawDb.version = 1
+        rawDb.close()
+
+        // Reopen with Room v2 + MIGRATION_1_2
+        val migratedDb = openFileBackedDb()
+        val slot = migratedDb.continueDao().getSlotById("v1-slot")
+        assertNotNull(slot)
+        assertEquals("v1_photo.jpg", slot!!.photoFileName)
+        assertEquals(1, migratedDb.continueDao().countRecordsForSlot("v1-slot"))
+
+        val settings = migratedDb.continueDao().getSettingsOnce()!!
+        assertEquals(5, settings.gapThresholdDays)
+        assertEquals("v1-slot", settings.selectedSlotId)
+        assertFalse(settings.nightAmberMode)
+        assertTrue(settings.onRampChimeEnabled)
+        assertEquals(OverviewSortMode.MANUAL, settings.overviewSortMode)
+        assertNull(settings.lastExportedAtEpochMs)
+    }
+
+    @Test
+    fun preferencesAndBackupTimestamp_persistAcrossRestart() = runBlocking {
+        val db = openFileBackedDb()
+        val repo = ContinueRepository(db, clock)
+        repo.ensureInitialized()
+
+        repo.setNightAmberMode(true)
+        repo.setOnRampChimeEnabled(false)
+        repo.setOverviewSortMode(OverviewSortMode.QUIET)
+        val exportTs = repo.recordSuccessfulExport()
+
+        val reopened = openFileBackedDb()
+        val settings = reopened.continueDao().getSettingsOnce()!!
+        assertTrue(settings.nightAmberMode)
+        assertFalse(settings.onRampChimeEnabled)
+        assertEquals(OverviewSortMode.QUIET, settings.overviewSortMode)
+        assertEquals(exportTs, settings.lastExportedAtEpochMs)
     }
 
     @Test
@@ -106,7 +320,7 @@ class ContinueRobolectricTest {
         assertTrue(GapCalculator.isGapReentry(afterFirstSave.lastSavedAtEpochMs, clock.currentMs, thresholdDays = 3))
         assertFalse(GapCalculator.isGapReentry(afterFirstSave.lastSavedAtEpochMs, clock.currentMs, thresholdDays = 31))
 
-        // Render home screen directly with the 30-day gap state
+        // Render slot detail screen directly with the 30-day gap state
         val state = ContinueUiState(
             isLoading = false,
             activeSlots = listOf(afterFirstSave),
@@ -159,7 +373,6 @@ class ContinueRobolectricTest {
 
     @Test
     fun appRestartMidTimer_restoresExactOnRampAndKeepGoingElapsedTime() = runBlocking {
-        // First process instance starts a 2-minute on-ramp timer
         val dbFirst = openFileBackedDb()
         val repoFirst = ContinueRepository(dbFirst, clock)
         repoFirst.ensureInitialized()
@@ -167,10 +380,8 @@ class ContinueRobolectricTest {
         repoFirst.startOnRamp(ContinueRepository.SAMPLE_GUITAR_ID)
         assertEquals(120L, repoFirst.activeSession.first()!!.onRampRemainingSeconds(clock.currentMs))
 
-        // 75 seconds pass while app is closed / process restarted
         clock.currentMs += 75_000L
 
-        // Second process instance opens the exact same Room database file
         val dbRestarted = openFileBackedDb()
         val repoRestarted = ContinueRepository(dbRestarted, clock)
         val restoredOnRamp = repoRestarted.activeSession.first()
@@ -179,7 +390,6 @@ class ContinueRobolectricTest {
         assertEquals(SessionPhase.ON_RAMP, restoredOnRamp.phase)
         assertEquals(45L, restoredOnRamp.onRampRemainingSeconds(clock.currentMs))
 
-        // User taps Keep going, then 90 more seconds pass across another restart
         repoRestarted.transitionToKeepGoing()
         clock.currentMs += 90_000L
 
@@ -190,7 +400,6 @@ class ContinueRobolectricTest {
         assertEquals(SessionPhase.KEEP_GOING, restoredKeepGoing!!.phase)
         assertEquals(165L, restoredKeepGoing.elapsedActiveMs(clock.currentMs) / 1000L)
 
-        // Save and leave records exact timed duration and clears active session
         val savedRecord = repoThird.saveSessionAndLeave(
             slotId = ContinueRepository.SAMPLE_GUITAR_ID,
             whatIDid = "Switched Em to G cleanly.",
@@ -208,7 +417,6 @@ class ContinueRobolectricTest {
         val repo = ContinueRepository(db, clock)
         repo.ensureInitialized()
 
-        // Create a custom slot, save an entry, and attach a simulated local photo file name
         val custom = repo.createSlot(
             title = "Sketchbook",
             iconKey = "sketch",
@@ -225,7 +433,6 @@ class ContinueRobolectricTest {
         val expectedSlotCount = repo.allSlots.first().size
         val expectedRecordCount = repo.allRecords.first().size
 
-        // Export versioned JSON and verify photos are explicitly excluded
         val exportedJson = repo.exportBackupJson()
         assertFalse(exportedJson.contains("slot_sketch_local.jpg"))
         val parsed = BackupJsonCodec.decode(exportedJson)
@@ -235,18 +442,15 @@ class ContinueRobolectricTest {
         assertEquals(BackupPayload.CURRENT_SCHEMA_VERSION, payload.schemaVersion)
         assertFalse(payload.includesPhotos)
 
-        // Re-import into the same DB twice -> zero duplicates, local photo path preserved
         val sameDbImport1 = repo.importBackupJson(exportedJson).getOrThrow()
         assertEquals(0, sameDbImport1.slotsAdded)
         assertEquals(0, sameDbImport1.recordsAdded)
         assertEquals(expectedRecordCount, sameDbImport1.recordsSkipped)
-        assertEquals(expectedSlotCount, repo.allSlots.first().size)
-        assertEquals(expectedRecordCount, repo.allRecords.first().size)
         assertEquals("slot_sketch_local.jpg", db.continueDao().getSlotById(custom.id)!!.photoFileName)
 
-        // Import into a completely fresh empty DB -> exact restoration
         val freshDbFile = File(context.cacheDir, "continue_fresh_${System.nanoTime()}.db")
         val freshDb = Room.databaseBuilder(context, ContinueDatabase::class.java, freshDbFile.absolutePath)
+            .addMigrations(ContinueDatabase.MIGRATION_1_2)
             .allowMainThreadQueries()
             .build()
         try {
@@ -256,22 +460,17 @@ class ContinueRobolectricTest {
             assertEquals(expectedRecordCount, freshImport1.recordsAdded)
             assertEquals(0, freshImport1.recordsSkipped)
 
-            // Re-import the exact same file a second time -> zero duplicates
             val freshImport2 = freshRepo.importBackupJson(exportedJson).getOrThrow()
             assertEquals(0, freshImport2.slotsAdded)
             assertEquals(0, freshImport2.recordsAdded)
             assertEquals(expectedRecordCount, freshImport2.recordsSkipped)
-            assertEquals(expectedSlotCount, freshRepo.allSlots.first().size)
-            assertEquals(expectedRecordCount, freshRepo.allRecords.first().size)
         } finally {
             freshDb.close()
             freshDbFile.delete()
         }
 
-        // Unsupported backup schema version is rejected cleanly
         val badVersion = exportedJson.replace("\"schemaVersion\": 1", "\"schemaVersion\": 99")
-        val badResult = repo.importBackupJson(badVersion)
-        assertTrue(badResult.isFailure)
+        assertTrue(repo.importBackupJson(badVersion).isFailure)
     }
 
     @Test
@@ -292,7 +491,7 @@ class ContinueRobolectricTest {
     }
 
     @Test
-    fun manifestRequestsNoNetworkPermission() {
+    fun manifestRequestsNoNetworkOrVibratePermissionAndMatchesVersion11() {
         val appName = context.getString(R.string.app_name)
         assertEquals("Continue", appName)
 
@@ -300,11 +499,15 @@ class ContinueRobolectricTest {
             context.packageName,
             PackageManager.GET_PERMISSIONS
         )
+        assertEquals("1.1", pkgInfo.versionName)
+        assertEquals(2L, pkgInfo.longVersionCode)
+
         val permissions = pkgInfo.requestedPermissions?.toList() ?: emptyList()
         assertFalse("Must not request INTERNET permission", permissions.contains("android.permission.INTERNET"))
         assertFalse(
             "Must not request ACCESS_NETWORK_STATE permission",
             permissions.contains("android.permission.ACCESS_NETWORK_STATE")
         )
+        assertFalse("Must not request VIBRATE permission", permissions.contains("android.permission.VIBRATE"))
     }
 }

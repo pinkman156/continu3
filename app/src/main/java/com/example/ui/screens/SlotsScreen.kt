@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,8 @@ fun SlotsScreen(
     onSelectSlot: (String) -> Unit,
     onCreateSlot: () -> Unit,
     onEditSlot: (SlotEntity) -> Unit,
+    onMoveUp: (String) -> Unit,
+    onMoveDown: (String) -> Unit,
     onArchiveSlot: (String) -> Unit,
     onRestoreSlot: (String) -> Unit,
     onBack: () -> Unit,
@@ -70,7 +73,7 @@ fun SlotsScreen(
         ) {
             PixelIconButton(
                 sprite = PixelSprites.CHEVRON_LEFT,
-                contentDescription = "Back to save slot",
+                contentDescription = "Back to overview",
                 onClick = onBack,
                 modifier = Modifier.testTag("slots_back_button")
             )
@@ -106,13 +109,13 @@ fun SlotsScreen(
             if (state.activeSlots.isNotEmpty()) {
                 item {
                     Text(
-                        text = "ACTIVE CARTRIDGES",
+                        text = "ACTIVE CARTRIDGES · USE ARROWS TO REORDER",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.inkMuted,
                         modifier = Modifier.padding(vertical = 2.dp)
                     )
                 }
-                items(state.activeSlots, key = { it.id }) { slot ->
+                itemsIndexed(state.activeSlots, key = { _, slot -> slot.id }) { index, slot ->
                     val isSelected = state.selectedSlot?.id == slot.id
                     val gapDays = GapCalculator.fullDaysElapsed(slot.lastSavedAtEpochMs, state.nowEpochMs)
                     ActiveSlotRowCard(
@@ -124,7 +127,11 @@ fun SlotsScreen(
                             state.nowEpochMs,
                             state.settings.gapThresholdDays
                         ),
+                        canMoveUp = index > 0,
+                        canMoveDown = index < state.activeSlots.lastIndex,
                         onOpen = { onSelectSlot(slot.id) },
+                        onMoveUp = { onMoveUp(slot.id) },
+                        onMoveDown = { onMoveDown(slot.id) },
                         onEdit = { onEditSlot(slot) },
                         onArchive = { onArchiveSlot(slot.id) }
                     )
@@ -171,7 +178,11 @@ private fun ActiveSlotRowCard(
     isSelected: Boolean,
     gapDays: Int?,
     isGapReentry: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onOpen: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onEdit: () -> Unit,
     onArchive: () -> Unit
 ) {
@@ -215,11 +226,12 @@ private fun ActiveSlotRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isSelected) {
-                        Text(
-                            text = "LOADED",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.oliveTop
+                    if (!slot.photoFileName.isNullOrBlank()) {
+                        PixelIcon(
+                            sprite = PixelSprites.PHOTO,
+                            contentDescription = "Has photo",
+                            size = 13.dp,
+                            tint = palette.inkMuted
                         )
                     }
                 }
@@ -249,24 +261,45 @@ private fun ActiveSlotRowCard(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PixelIconButton(
-                sprite = PixelSprites.EDIT,
-                contentDescription = "Edit ${slot.title}",
-                onClick = onEdit,
-                iconSize = 18.dp
-            )
-            PixelIconButton(
-                sprite = PixelSprites.ARCHIVE,
-                contentDescription = "Archive ${slot.title}",
-                onClick = onArchive,
-                iconSize = 18.dp
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PixelIconButton(
+                    sprite = PixelSprites.CHEVRON_UP,
+                    contentDescription = "Move ${slot.title} up",
+                    onClick = onMoveUp,
+                    enabled = canMoveUp,
+                    iconSize = 18.dp,
+                    modifier = Modifier.testTag("move_up_${slot.id}")
+                )
+                PixelIconButton(
+                    sprite = PixelSprites.CHEVRON_DOWN,
+                    contentDescription = "Move ${slot.title} down",
+                    onClick = onMoveDown,
+                    enabled = canMoveDown,
+                    iconSize = 18.dp,
+                    modifier = Modifier.testTag("move_down_${slot.id}")
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PixelIconButton(
+                    sprite = PixelSprites.EDIT,
+                    contentDescription = "Edit ${slot.title}",
+                    onClick = onEdit,
+                    iconSize = 18.dp
+                )
+                PixelIconButton(
+                    sprite = PixelSprites.ARCHIVE,
+                    contentDescription = "Archive ${slot.title}",
+                    onClick = onArchive,
+                    iconSize = 18.dp,
+                    modifier = Modifier.testTag("archive_slot_${slot.id}")
+                )
+            }
         }
     }
 }

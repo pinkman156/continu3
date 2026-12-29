@@ -151,6 +151,54 @@ class ContinueRepository(
         dao.saveSettings(current.copy(gapThresholdDays = days.coerceIn(1, 365)))
     }
 
+    suspend fun setNightAmberMode(enabled: Boolean) {
+        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
+        dao.saveSettings(current.copy(nightAmberMode = enabled))
+    }
+
+    suspend fun setOnRampChimeEnabled(enabled: Boolean) {
+        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
+        dao.saveSettings(current.copy(onRampChimeEnabled = enabled))
+    }
+
+    suspend fun setOverviewSortMode(mode: String) {
+        val normalized = when (mode) {
+            OverviewSortMode.RECENT, OverviewSortMode.QUIET -> mode
+            else -> OverviewSortMode.MANUAL
+        }
+        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
+        dao.saveSettings(current.copy(overviewSortMode = normalized))
+    }
+
+    suspend fun recordSuccessfulExport(): Long {
+        val now = timeProvider.nowEpochMs()
+        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
+        dao.saveSettings(current.copy(lastExportedAtEpochMs = now))
+        return now
+    }
+
+    suspend fun moveActiveSlot(slotId: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        return database.withTransaction {
+            val active = dao.getActiveSlotsOnce().toMutableList()
+            val currentIdx = active.indexOfFirst { it.id == slotId }
+            if (currentIdx == -1) return@withTransaction false
+            val targetIdx = currentIdx + delta
+            if (targetIdx !in active.indices) return@withTransaction false
+
+            val moved = active.removeAt(currentIdx)
+            active.add(targetIdx, moved)
+
+            val now = timeProvider.nowEpochMs()
+            active.forEachIndexed { index, slot ->
+                if (slot.sortOrder != index) {
+                    dao.updateSlot(slot.copy(sortOrder = index, updatedAtEpochMs = now))
+                }
+            }
+            true
+        }
+    }
+
     suspend fun startOnRamp(slotId: String): ActiveSessionEntity {
         val now = timeProvider.nowEpochMs()
         val session = ActiveSessionEntity(

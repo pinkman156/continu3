@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,8 +70,10 @@ fun SaveSlotScreen(
     onNavigate: (ConsoleScreen) -> Unit,
     onCreateSlot: () -> Unit,
     onEditSlot: (SlotEntity) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onBack)
     val palette = LocalLcdPalette.current
     val slot = state.selectedSlot
     val activeSession = state.activeSession?.takeIf { slot != null && it.slotId == slot.id }
@@ -89,6 +92,12 @@ fun SaveSlotScreen(
                 .padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            PixelIconButton(
+                sprite = PixelSprites.CHEVRON_LEFT,
+                contentDescription = "Back to all slots",
+                onClick = onBack,
+                modifier = Modifier.testTag("detail_back_button")
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "CONTINUE",
@@ -97,9 +106,9 @@ fun SaveSlotScreen(
                 )
                 val slotIndicator = if (slot != null && state.activeSlots.isNotEmpty()) {
                     val idx = (state.selectedSlotIndex + 1).coerceAtLeast(1)
-                    "SLOT %02d/%02d · OFFLINE".format(idx, state.activeSlots.size)
+                    "SLOT %02d/%02d · v1.1".format(idx, state.activeSlots.size)
                 } else {
-                    "OFFLINE · NO NETWORK"
+                    "v1.1 · OFFLINE"
                 }
                 Text(
                     text = slotIndicator,

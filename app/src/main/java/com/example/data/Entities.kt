@@ -88,11 +88,21 @@ data class ActiveSessionEntity(
     }
 }
 
+object OverviewSortMode {
+    const val MANUAL = "MANUAL"
+    const val RECENT = "RECENT"
+    const val QUIET = "QUIET"
+}
+
 @Entity(tableName = "app_settings")
 data class AppSettingsEntity(
     @PrimaryKey val id: Int = SINGLETON_ID,
     val selectedSlotId: String? = null,
-    val gapThresholdDays: Int = DEFAULT_GAP_THRESHOLD_DAYS
+    val gapThresholdDays: Int = DEFAULT_GAP_THRESHOLD_DAYS,
+    val nightAmberMode: Boolean = false,
+    val onRampChimeEnabled: Boolean = true,
+    val overviewSortMode: String = OverviewSortMode.MANUAL,
+    val lastExportedAtEpochMs: Long? = null
 ) {
     companion object {
         const val SINGLETON_ID = 1
