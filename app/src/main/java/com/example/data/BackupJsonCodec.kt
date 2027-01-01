@@ -10,7 +10,6 @@ data class BackupPayload(
     val includesPhotos: Boolean = false,
     val note: String = BACKUP_NOTE,
     val gapThresholdDays: Int,
-    val selectedSlotId: String?,
     val slots: List<BackupSlot>,
     val records: List<BackupRecord>
 ) {
@@ -18,7 +17,7 @@ data class BackupPayload(
         const val FORMAT_ID = "continue-backup"
         const val CURRENT_SCHEMA_VERSION = 1
         const val BACKUP_NOTE =
-            "Text records only. Local reference photos stay on device and are excluded from this backup."
+            "Text records only. Cards, images and reminders are not in this file."
     }
 }
 
@@ -30,7 +29,6 @@ data class BackupSlot(
     val nextMove: String,
     val easiestAction: String,
     val lastSavedAtEpochMs: Long?,
-    val totalSessions: Int,
     val isArchived: Boolean,
     val sortOrder: Int,
     val createdAtEpochMs: Long,
@@ -42,13 +40,8 @@ data class BackupRecord(
     val slotId: String,
     val recordedAtEpochMs: Long,
     val durationSeconds: Long,
-    val usedTimer: Boolean,
     val whatIDid: String,
-    val nextMoveSet: String,
-    val easiestActionAtSave: String,
-    val wasReentryAfterGap: Boolean,
-    val gapDaysBeforeSession: Int,
-    val photoAttachedAtSave: Boolean
+    val nextMoveSet: String
 )
 
 data class ImportSummary(
@@ -65,8 +58,8 @@ data class ImportSummary(
         if (slotsUpdated > 0) parts += "$slotsUpdated slot${if (slotsUpdated == 1) "" else "s"} updated"
         if (recordsAdded > 0) parts += "$recordsAdded record${if (recordsAdded == 1) "" else "s"} added"
         if (recordsSkipped > 0) parts += "$recordsSkipped duplicate${if (recordsSkipped == 1) "" else "s"} skipped"
-        if (parts.isEmpty()) return "Nothing new to import. All records are already here. Photos remain local."
-        return parts.joinToString(" · ") + ". Photos remain local."
+        if (parts.isEmpty()) return "Nothing new to import."
+        return parts.joinToString(" · ") + "."
     }
 }
 
@@ -87,11 +80,6 @@ object BackupJsonCodec {
 
         val settingsObj = JSONObject()
         settingsObj.put("gapThresholdDays", payload.gapThresholdDays.coerceIn(1, 365))
-        if (payload.selectedSlotId != null) {
-            settingsObj.put("selectedSlotId", payload.selectedSlotId)
-        } else {
-            settingsObj.put("selectedSlotId", JSONObject.NULL)
-        }
         root.put("settings", settingsObj)
 
         val slotsArray = JSONArray()
@@ -109,7 +97,6 @@ object BackupJsonCodec {
                     } else {
                         put("lastSavedAtEpochMs", JSONObject.NULL)
                     }
-                    put("totalSessions", s.totalSessions)
                     put("isArchived", s.isArchived)
                     put("sortOrder", s.sortOrder)
                     put("createdAtEpochMs", s.createdAtEpochMs)
@@ -127,13 +114,8 @@ object BackupJsonCodec {
                     put("slotId", r.slotId)
                     put("recordedAtEpochMs", r.recordedAtEpochMs)
                     put("durationSeconds", r.durationSeconds)
-                    put("usedTimer", r.usedTimer)
                     put("whatIDid", r.whatIDid)
                     put("nextMoveSet", r.nextMoveSet)
-                    put("easiestActionAtSave", r.easiestActionAtSave)
-                    put("wasReentryAfterGap", r.wasReentryAfterGap)
-                    put("gapDaysBeforeSession", r.gapDaysBeforeSession)
-                    put("photoAttachedAtSave", r.photoAttachedAtSave)
                 }
             )
         }
@@ -162,9 +144,6 @@ object BackupJsonCodec {
             val exportedAt = root.optLong("exportedAtEpochMs", 0L)
             val settingsObj = root.optJSONObject("settings")
             val gapThreshold = (settingsObj?.optInt("gapThresholdDays", 3) ?: 3).coerceIn(1, 365)
-            val selectedSlotId = settingsObj?.let {
-                if (it.isNull("selectedSlotId")) null else it.optString("selectedSlotId").ifBlank { null }
-            }
 
             val slotsArray = root.optJSONArray("slots") ?: JSONArray()
             val slots = mutableListOf<BackupSlot>()
@@ -182,7 +161,6 @@ object BackupJsonCodec {
                     nextMove = obj.optString("nextMove", ""),
                     easiestAction = obj.optString("easiestAction", ""),
                     lastSavedAtEpochMs = lastSaved,
-                    totalSessions = obj.optInt("totalSessions", 0).coerceAtLeast(0),
                     isArchived = obj.optBoolean("isArchived", false),
                     sortOrder = obj.optInt("sortOrder", i),
                     createdAtEpochMs = obj.optLong("createdAtEpochMs", exportedAt),
@@ -202,13 +180,8 @@ object BackupJsonCodec {
                     slotId = slotId,
                     recordedAtEpochMs = obj.optLong("recordedAtEpochMs", exportedAt),
                     durationSeconds = obj.optLong("durationSeconds", 0L).coerceAtLeast(0L),
-                    usedTimer = obj.optBoolean("usedTimer", false),
                     whatIDid = obj.optString("whatIDid", ""),
                     nextMoveSet = obj.optString("nextMoveSet", ""),
-                    easiestActionAtSave = obj.optString("easiestActionAtSave", ""),
-                    wasReentryAfterGap = obj.optBoolean("wasReentryAfterGap", false),
-                    gapDaysBeforeSession = obj.optInt("gapDaysBeforeSession", 0).coerceAtLeast(0),
-                    photoAttachedAtSave = obj.optBoolean("photoAttachedAtSave", false)
                 )
             }
 
@@ -220,7 +193,6 @@ object BackupJsonCodec {
                     includesPhotos = false,
                     note = root.optString("note", BackupPayload.BACKUP_NOTE),
                     gapThresholdDays = gapThreshold,
-                    selectedSlotId = selectedSlotId,
                     slots = slots,
                     records = records
                 )

@@ -72,7 +72,7 @@ fun PhotoViewerDialog(
                             color = palette.ink
                         )
                         Text(
-                            text = "Stored privately on device · excluded from JSON backup",
+                            text = "Kept inside this app only",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.inkMuted
                         )

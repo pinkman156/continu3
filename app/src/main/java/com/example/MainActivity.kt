@@ -1,9 +1,10 @@
 package com.example
 
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
-import android.view.HapticFeedbackConstants
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,352 +13,111 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.ConsoleScreen
+import com.example.ui.ContinueApp
 import com.example.ui.ContinueViewModel
-import com.example.ui.components.LcdScreenSurface
-import com.example.ui.screens.HistoryScreen
-import com.example.ui.screens.OverviewScreen
-import com.example.ui.screens.PhotoViewerDialog
-import com.example.ui.screens.SaveSessionSheet
-import com.example.ui.screens.SaveSlotScreen
-import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.SlotEditorDialog
-import com.example.ui.screens.SlotsScreen
+import com.example.ui.Outside
+import com.example.ui.Screen
 import com.example.ui.theme.ContinueTheme
-import com.example.ui.theme.LocalLcdPalette
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
-
-    private val viewModel: ContinueViewModel by viewModels {
-        ContinueViewModel.Factory(application)
-    }
+    private val viewModel: ContinueViewModel by viewModels { ContinueViewModel.Factory(application) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                Color.Transparent.toArgb(),
-                Color.Transparent.toArgb()
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                Color.Transparent.toArgb(),
-                Color.Transparent.toArgb()
-            )
-        )
+        setRecentsScreenshotEnabled(false)
+        if (savedInstanceState == null) handle(intent)
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val nightAmber = state.settings.nightAmberMode
-            LaunchedEffect(nightAmber) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (nightAmber) {
-                        SystemBarStyle.dark(Color.Transparent.toArgb())
-                    } else {
-                        SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
-                    },
-                    navigationBarStyle = if (nightAmber) {
-                        SystemBarStyle.dark(Color.Transparent.toArgb())
-                    } else {
-                        SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
-                    }
-                )
+            val viewer = state.screen as? Screen.Viewer
+            val onPicture = viewer?.steps?.getOrNull(viewer.index)?.part?.imageFile != null ||
+                (state.screen as? Screen.Done)?.ending?.imageFile != null
+            val dark = state.settings.nightAmberMode || onPicture
+            LaunchedEffect(dark) {
+                val clear = Color.Transparent.toArgb()
+                val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                enableEdgeToEdge(style, style)
             }
-            ContinueTheme(nightAmberMode = nightAmber) {
-                ContinueApp(viewModel = viewModel)
+            LaunchedEffect(state.leaving) {
+                if (state.leaving) {
+                    moveTaskToBack(true)
+                    viewModel.left()
+                }
+            }
+            ContinueTheme(nightAmberMode = state.settings.nightAmberMode) {
+                ContinueApp(state, viewModel, outside())
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshClock()
+        viewModel.refresh()
     }
-}
 
-private suspend fun playSoftOnRampChime() = withContext(Dispatchers.Default) {
-    var toneGen: ToneGenerator? = null
-    try {
-        toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 45)
-        toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 120)
-        delay(170L)
-        toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 140)
-        delay(180L)
-    } catch (_: Exception) {
-        // Ignore on headless/muted audio configurations
-    } finally {
-        runCatching { toneGen?.release() }
-    }
-}
-
-@Composable
-private fun ContinueApp(viewModel: ContinueViewModel) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val palette = LocalLcdPalette.current
-    val view = LocalView.current
-    val snackbarHostState = remember { SnackbarHostState() }
-    var pendingPhotoSlotId by remember { mutableStateOf<String?>(null) }
-
-    // Zero-permission Android system Photo Picker
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        val slotId = pendingPhotoSlotId
-        pendingPhotoSlotId = null
-        if (uri != null && slotId != null) {
-            viewModel.attachPickedPhoto(slotId, uri)
+    private fun handle(intent: Intent) {
+        // Reopening from Recents repeats the old intent. That must not open a card or share again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        when (intent.action) {
+            ACTION_OPEN_SLOT -> intent.data?.schemeSpecificPart?.let { viewModel.showFuture(it, fromReminder = true) }
+            Intent.ACTION_SEND -> {
+                val image = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (image != null) viewModel.receiveImages(listOf(image)) else if (!text.isNullOrBlank()) viewModel.openPaste(null, text)
+            }
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(viewModel::receiveImages)
         }
     }
 
-    // Zero-permission SAF document picker for JSON export
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.exportBackupToUri(uri)
+    /** Everything that needs another app: the photo picker, files and the notification permission. */
+    @androidx.compose.runtime.Composable
+    private fun outside(): Outside {
+        var target by rememberSaveable { mutableStateOf("") }
+        val many = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
+            if (uris.isNotEmpty()) {
+                if (target.startsWith("slot:")) viewModel.addImageSet(target.drop(5), uris) else viewModel.addImagesTo(target.drop(4), uris)
+            }
         }
-    }
-
-    // Zero-permission SAF document picker for JSON import
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importBackupFromUri(uri)
+        val one = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                if (target.startsWith("part:")) viewModel.setPartImage(target.drop(5), uri) else viewModel.setSlotPhoto(target.drop(6), uri)
+            }
         }
-    }
-
-    val launchPhotoPicker: (String) -> Unit = { slotId ->
-        pendingPhotoSlotId = slotId
-        photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(viewModel::export) }
+        val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::import) }
+        val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refresh() }
+        val images = PickVisualMediaRequest.Builder()
+            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            .setOrderedSelection(true)
+            .build()
+        return Outside(
+            imagesForSlot = { target = "slot:$it"; many.launch(images) },
+            imagesForSet = { target = "set:$it"; many.launch(images) },
+            imageForPart = { target = "part:$it"; one.launch(images) },
+            photoForSlot = { target = "photo:$it"; one.launch(images) },
+            export = { export.launch("continue-private-${LocalDate.now()}.zip") },
+            import = { import.launch(arrayOf("application/zip", "application/json", "application/octet-stream", "text/plain")) },
+            askForNotifications = { allow.launch(Manifest.permission.POST_NOTIFICATIONS) },
+            notificationSettings = {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            }
         )
     }
 
-    // Gentle one-shot haptic + optional soft retro chime when 2-minute on-ramp completes
-    val onRampSessionStart = state.activeSession?.startedAtEpochMs
-    val onRampDone = state.activeSessionOnRampDone
-    LaunchedEffect(onRampSessionStart, onRampDone) {
-        if (onRampSessionStart != null && onRampDone) {
-            if (viewModel.shouldPlayOnRampCue(onRampSessionStart)) {
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                if (state.settings.onRampChimeEnabled) {
-                    playSoftOnRampChime()
-                }
-            }
-        }
-    }
-
-    // Status snackbar with optional UNDO action (e.g. after archiving a slot)
-    LaunchedEffect(state.statusMessage, state.statusActionLabel) {
-        val message = state.statusMessage ?: return@LaunchedEffect
-        val actionLabel = state.statusActionLabel
-        val result = snackbarHostState.showSnackbar(
-            message = message,
-            actionLabel = actionLabel,
-            duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
-        )
-        if (result == SnackbarResult.ActionPerformed && actionLabel == "UNDO") {
-            viewModel.undoLastArchive()
-        } else {
-            viewModel.consumeStatusMessage()
-        }
-    }
-
-    LcdScreenSurface {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            AnimatedContent(
-                targetState = state.currentScreen,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "console_screen_switch",
-                modifier = Modifier.fillMaxSize()
-            ) { screen ->
-                when (screen) {
-                    ConsoleScreen.OVERVIEW -> OverviewScreen(
-                        state = state,
-                        onOpenSlot = viewModel::selectSlot,
-                        onQuickResume = viewModel::quickResumeSlot,
-                        onReturnToActiveTimer = viewModel::returnToActiveTimer,
-                        onSetSortMode = viewModel::setOverviewSortMode,
-                        onCreateSlot = viewModel::openCreateSlotEditor,
-                        onNavigate = viewModel::navigateTo
-                    )
-
-                    ConsoleScreen.SLOT_DETAIL -> SaveSlotScreen(
-                        state = state,
-                        photoStorage = viewModel.photoStorage,
-                        onResume = viewModel::startResumeOnRamp,
-                        onKeepGoing = viewModel::keepGoing,
-                        onTogglePause = viewModel::togglePauseTimer,
-                        onCancelTimer = viewModel::cancelActiveTimer,
-                        onSaveAndLeave = { viewModel.openSaveSheet() },
-                        onPrevSlot = { viewModel.selectAdjacentSlot(-1) },
-                        onNextSlot = { viewModel.selectAdjacentSlot(1) },
-                        onPickPhoto = launchPhotoPicker,
-                        onOpenPhotoViewer = viewModel::openPhotoViewer,
-                        onNavigate = viewModel::navigateTo,
-                        onCreateSlot = viewModel::openCreateSlotEditor,
-                        onEditSlot = viewModel::openEditSlotEditor,
-                        onBack = viewModel::navigateHome
-                    )
-
-                    ConsoleScreen.HISTORY -> HistoryScreen(
-                        state = state,
-                        onSelectFilter = viewModel::setHistoryFilter,
-                        onBack = viewModel::navigateHome
-                    )
-
-                    ConsoleScreen.SLOTS -> SlotsScreen(
-                        state = state,
-                        onSelectSlot = viewModel::selectSlot,
-                        onCreateSlot = viewModel::openCreateSlotEditor,
-                        onEditSlot = viewModel::openEditSlotEditor,
-                        onMoveUp = viewModel::moveSlotUp,
-                        onMoveDown = viewModel::moveSlotDown,
-                        onArchiveSlot = viewModel::archiveSlot,
-                        onRestoreSlot = viewModel::restoreSlot,
-                        onBack = viewModel::navigateHome
-                    )
-
-                    ConsoleScreen.SETTINGS -> SettingsScreen(
-                        state = state,
-                        onUpdateGapDays = viewModel::updateGapThresholdDays,
-                        onSetNightAmberMode = viewModel::setNightAmberMode,
-                        onSetOnRampChimeEnabled = viewModel::setOnRampChimeEnabled,
-                        onExportJson = {
-                            val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                            exportLauncher.launch("continue-backup-$stamp.json")
-                        },
-                        onImportJson = {
-                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                        onBack = viewModel::navigateHome
-                    )
-                }
-            }
-
-            // Calm toast/snackbar anchored cleanly inside safe area
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) { data ->
-                Snackbar(
-                    containerColor = palette.ink,
-                    contentColor = palette.screen,
-                    actionContentColor = palette.accent,
-                    shape = RoundedCornerShape(6.dp),
-                    action = data.visuals.actionLabel?.let { label ->
-                        {
-                            TextButton(onClick = { data.performAction() }) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.screenBright
-                                )
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        text = data.visuals.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.screenBright
-                    )
-                }
-            }
-        }
-    }
-
-    // 10-second Save & Leave sheet
-    if (state.isSaveSheetVisible) {
-        val saveSlot = state.allSlots.firstOrNull { it.id == state.saveSheetSlotId }
-            ?: state.selectedSlot
-        if (saveSlot != null) {
-            val timedSecs = state.activeSession
-                ?.takeIf { it.slotId == saveSlot.id }
-                ?.let { it.elapsedActiveMs(state.nowEpochMs) / 1000L }
-            SaveSessionSheet(
-                slot = saveSlot,
-                elapsedSecondsIfTimed = timedSecs,
-                onDismiss = viewModel::closeSaveSheet,
-                onPickPhoto = { launchPhotoPicker(saveSlot.id) },
-                onSave = { whatIDid, nextMove, easiest ->
-                    viewModel.commitSaveSession(
-                        slotId = saveSlot.id,
-                        whatIDid = whatIDid,
-                        nextMove = nextMove,
-                        easiestAction = easiest
-                    )
-                }
-            )
-        }
-    }
-
-    // Create / edit save slot dialog
-    state.editorState?.let { editor ->
-        SlotEditorDialog(
-            initial = editor,
-            onDismiss = viewModel::closeSlotEditor,
-            onSave = viewModel::saveSlotEditor
-        )
-    }
-
-    // Local photo viewer dialog
-    state.photoViewerSlotId?.let { slotId ->
-        val slot = state.allSlots.firstOrNull { it.id == slotId }
-        if (slot != null && !slot.photoFileName.isNullOrBlank()) {
-            PhotoViewerDialog(
-                slot = slot,
-                photoStorage = viewModel.photoStorage,
-                onReplacePhoto = { launchPhotoPicker(slot.id) },
-                onRemovePhoto = { viewModel.removeSlotPhoto(slot.id) },
-                onDismiss = viewModel::closePhotoViewer
-            )
-        } else {
-            viewModel.closePhotoViewer()
-        }
-    }
+    companion object { const val ACTION_OPEN_SLOT = "app.continu3.OPEN_SLOT" }
 }
