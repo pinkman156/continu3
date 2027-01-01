@@ -7,608 +7,266 @@ import java.util.UUID
 
 class ContinueRepository(
     private val database: ContinueDatabase,
-    private val timeProvider: TimeProvider = SystemTimeProvider
+    private val clock: TimeProvider = SystemTimeProvider,
+    private val cardImages: PhotoStorage? = null
 ) {
-    private val dao = database.continueDao()
+    val dao = database.continueDao()
 
-    val allSlots: Flow<List<SlotEntity>> = dao.observeAllSlots()
-    val activeSlots: Flow<List<SlotEntity>> = dao.observeActiveSlots()
-    val allRecords: Flow<List<SessionRecordEntity>> = dao.observeAllRecords()
-    val activeSession: Flow<ActiveSessionEntity?> = dao.observeActiveSession()
-    val settings: Flow<AppSettingsEntity> = dao.observeSettings().map {
-        it ?: AppSettingsEntity()
-    }
+    val slots: Flow<List<SlotEntity>> = dao.observeSlots()
+    val records: Flow<List<SessionRecordEntity>> = dao.observeRecords()
+    val sets: Flow<List<FutureSet>> = dao.observeSets()
+    val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
+    val settings: Flow<AppSettingsEntity> = dao.observeSettings().map { it ?: AppSettingsEntity() }
 
-    fun observeRecordsForSlot(slotId: String): Flow<List<SessionRecordEntity>> =
-        dao.observeRecordsForSlot(slotId)
+    private fun now() = clock.nowEpochMs()
+    private fun newId() = UUID.randomUUID().toString()
 
-    suspend fun ensureInitialized() {
-        database.withTransaction {
-            val currentSettings = dao.getSettingsOnce()
-            if (dao.countSlots() == 0) {
-                val now = timeProvider.nowEpochMs()
-                val day = GapCalculator.MILLIS_PER_DAY
-                val writingId = SAMPLE_WRITING_ID
-                val guitarId = SAMPLE_GUITAR_ID
-                val gymId = SAMPLE_GYM_ID
+    suspend fun currentSettings() = dao.settings() ?: AppSettingsEntity()
 
-                val sampleSlots = listOf(
-                    SlotEntity(
-                        id = writingId,
-                        title = "Writing",
-                        iconKey = "writing",
-                        lastDid = "Drafted the scene break on page 14 before the coffee cooled.",
-                        nextMove = "Open the blue notebook. Read the two lines above the fold.",
-                        easiestAction = "Open the blue notebook to the ribbon and write today's date.",
-                        lastSavedAtEpochMs = now - 4 * day,
-                        totalSessions = 1,
-                        isArchived = false,
-                        sortOrder = 0,
-                        createdAtEpochMs = now - 10 * day,
-                        updatedAtEpochMs = now - 4 * day
-                    ),
-                    SlotEntity(
-                        id = guitarId,
-                        title = "Guitar",
-                        iconKey = "guitar",
-                        lastDid = "Looped the Em–G–D–C switch slowly at 68 bpm for four bars.",
-                        nextMove = "Lift the acoustic off the stand. Fret Em and strum down four times.",
-                        easiestAction = "Touch the guitar neck and pluck the open low E string once.",
-                        lastSavedAtEpochMs = now - 1 * day,
-                        totalSessions = 1,
-                        isArchived = false,
-                        sortOrder = 1,
-                        createdAtEpochMs = now - 8 * day,
-                        updatedAtEpochMs = now - 1 * day
-                    ),
-                    SlotEntity(
-                        id = gymId,
-                        title = "Gym",
-                        iconKey = "gym",
-                        lastDid = "Goblet squat 3x8 at 16 kg and two easy dead hangs.",
-                        nextMove = "Set shoes by the door. Pick up the lightest dumbbell for five warm-up reps.",
-                        easiestAction = "Unroll the mat and do three slow bodyweight squats.",
-                        lastSavedAtEpochMs = now - 2 * day,
-                        totalSessions = 1,
-                        isArchived = false,
-                        sortOrder = 2,
-                        createdAtEpochMs = now - 7 * day,
-                        updatedAtEpochMs = now - 2 * day
-                    )
-                )
-                sampleSlots.forEach { dao.insertSlotIgnore(it) }
+    suspend fun changeSettings(change: (AppSettingsEntity) -> AppSettingsEntity) =
+        database.withTransaction { dao.saveSettings(change(currentSettings())) }
 
-                val sampleRecords = listOf(
-                    SessionRecordEntity(
-                        id = SAMPLE_REC_WRITING_ID,
-                        slotId = writingId,
-                        recordedAtEpochMs = now - 4 * day,
-                        durationSeconds = 420L,
-                        usedTimer = true,
-                        whatIDid = "Drafted the scene break on page 14 before the coffee cooled.",
-                        nextMoveSet = "Open the blue notebook. Read the two lines above the fold.",
-                        easiestActionAtSave = "Open the blue notebook to the ribbon and write today's date.",
-                        wasReentryAfterGap = false,
-                        gapDaysBeforeSession = 0,
-                        photoAttachedAtSave = false
-                    ),
-                    SessionRecordEntity(
-                        id = SAMPLE_REC_GUITAR_ID,
-                        slotId = guitarId,
-                        recordedAtEpochMs = now - 1 * day,
-                        durationSeconds = 180L,
-                        usedTimer = true,
-                        whatIDid = "Looped the Em–G–D–C switch slowly at 68 bpm for four bars.",
-                        nextMoveSet = "Lift the acoustic off the stand. Fret Em and strum down four times.",
-                        easiestActionAtSave = "Touch the guitar neck and pluck the open low E string once.",
-                        wasReentryAfterGap = false,
-                        gapDaysBeforeSession = 0,
-                        photoAttachedAtSave = false
-                    ),
-                    SessionRecordEntity(
-                        id = SAMPLE_REC_GYM_ID,
-                        slotId = gymId,
-                        recordedAtEpochMs = now - 2 * day,
-                        durationSeconds = 0L,
-                        usedTimer = false,
-                        whatIDid = "Goblet squat 3x8 at 16 kg and two easy dead hangs.",
-                        nextMoveSet = "Set shoes by the door. Pick up the lightest dumbbell for five warm-up reps.",
-                        easiestActionAtSave = "Unroll the mat and do three slow bodyweight squats.",
-                        wasReentryAfterGap = false,
-                        gapDaysBeforeSession = 0,
-                        photoAttachedAtSave = false
-                    )
-                )
-                sampleRecords.forEach { dao.insertRecordIgnore(it) }
-
-                if (currentSettings == null) {
-                    dao.saveSettings(
-                        AppSettingsEntity(
-                            selectedSlotId = writingId,
-                            gapThresholdDays = AppSettingsEntity.DEFAULT_GAP_THRESHOLD_DAYS
-                        )
-                    )
-                }
-            } else if (currentSettings == null) {
-                val firstActive = dao.getActiveSlotsOnce().firstOrNull()?.id
-                dao.saveSettings(
-                    AppSettingsEntity(
-                        selectedSlotId = firstActive,
-                        gapThresholdDays = AppSettingsEntity.DEFAULT_GAP_THRESHOLD_DAYS
-                    )
-                )
+    // Seeded rows count as never edited, so a restored backup always wins over them.
+    suspend fun ensureInitialized(starters: Map<String, List<List<String>>> = emptyMap()) = database.withTransaction {
+        val settings = currentSettings()
+        if (settings.seeded) return@withTransaction
+        listOf(
+            SlotEntity(
+                id = GYM_ID, title = "Gym", iconKey = "gym", sortOrder = 0,
+                nextMove = "Cap on, shoes on.", easiestAction = "Cap on, shoes on. Walk out the door.",
+                createdAtEpochMs = now(), updatedAtEpochMs = 0L
+            ),
+            SlotEntity(
+                id = GUITAR_ID, title = "Guitar", iconKey = "guitar", sortOrder = 1,
+                nextMove = "Pick it up and play one chord.", easiestAction = "Pick it up. That's all.",
+                createdAtEpochMs = now(), updatedAtEpochMs = 0L
+            )
+        ).forEach { slot ->
+            dao.insertSlot(slot)
+            starters[slot.id].orEmpty().forEachIndexed { i, parts ->
+                val id = "starter-${slot.id}-$i"
+                dao.insertSet(FutureSetEntity(id, slot.id, createdAtEpochMs = now() - i, updatedAtEpochMs = 0L))
+                parts.forEachIndexed { p, text -> dao.putPart(FuturePartEntity("$id-$p", id, p, text)) }
             }
         }
+        dao.saveSettings(settings.copy(seeded = true))
     }
 
-    suspend fun selectSlot(slotId: String) {
-        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
-        dao.saveSettings(current.copy(selectedSlotId = slotId))
-    }
+    // Slots
 
-    suspend fun updateGapThresholdDays(days: Int) {
-        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
-        dao.saveSettings(current.copy(gapThresholdDays = days.coerceIn(1, 365)))
-    }
-
-    suspend fun setNightAmberMode(enabled: Boolean) {
-        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
-        dao.saveSettings(current.copy(nightAmberMode = enabled))
-    }
-
-    suspend fun setOnRampChimeEnabled(enabled: Boolean) {
-        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
-        dao.saveSettings(current.copy(onRampChimeEnabled = enabled))
-    }
-
-    suspend fun setOverviewSortMode(mode: String) {
-        val normalized = when (mode) {
-            OverviewSortMode.RECENT, OverviewSortMode.QUIET -> mode
-            else -> OverviewSortMode.MANUAL
-        }
-        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
-        dao.saveSettings(current.copy(overviewSortMode = normalized))
-    }
-
-    suspend fun recordSuccessfulExport(): Long {
-        val now = timeProvider.nowEpochMs()
-        val current = dao.getSettingsOnce() ?: AppSettingsEntity()
-        dao.saveSettings(current.copy(lastExportedAtEpochMs = now))
-        return now
-    }
-
-    suspend fun moveActiveSlot(slotId: String, delta: Int): Boolean {
-        if (delta == 0) return false
-        return database.withTransaction {
-            val active = dao.getActiveSlotsOnce().toMutableList()
-            val currentIdx = active.indexOfFirst { it.id == slotId }
-            if (currentIdx == -1) return@withTransaction false
-            val targetIdx = currentIdx + delta
-            if (targetIdx !in active.indices) return@withTransaction false
-
-            val moved = active.removeAt(currentIdx)
-            active.add(targetIdx, moved)
-
-            val now = timeProvider.nowEpochMs()
-            active.forEachIndexed { index, slot ->
-                if (slot.sortOrder != index) {
-                    dao.updateSlot(slot.copy(sortOrder = index, updatedAtEpochMs = now))
-                }
-            }
-            true
-        }
-    }
-
-    suspend fun startOnRamp(slotId: String): ActiveSessionEntity {
-        val now = timeProvider.nowEpochMs()
-        val session = ActiveSessionEntity(
-            slotId = slotId,
-            phase = SessionPhase.ON_RAMP,
-            startedAtEpochMs = now,
-            onRampStartedAtEpochMs = now,
-            keepGoingStartedAtEpochMs = null,
-            pausedAtEpochMs = null,
-            accumulatedPausedMs = 0L,
-            onRampDurationMs = ActiveSessionEntity.DEFAULT_ON_RAMP_MS
+    suspend fun createSlot(title: String, iconKey: String, nextMove: String, easiest: String, lastDid: String): SlotEntity {
+        val slot = SlotEntity(
+            id = newId(), title = title.trim(), iconKey = iconKey.ifBlank { "box" }, lastDid = lastDid.trim(),
+            nextMove = nextMove.trim(), easiestAction = easiest.trim(), sortOrder = dao.nextSortOrder(),
+            createdAtEpochMs = now(), updatedAtEpochMs = now()
         )
-        dao.saveActiveSession(session)
-        selectSlot(slotId)
-        return session
+        dao.insertSlot(slot)
+        return slot
     }
 
-    suspend fun transitionToKeepGoing() {
-        val existing = dao.getActiveSessionOnce() ?: return
-        val now = timeProvider.nowEpochMs()
-        val extraPaused = existing.pausedAtEpochMs?.let { (now - it).coerceAtLeast(0L) } ?: 0L
-        dao.saveActiveSession(
-            existing.copy(
-                phase = SessionPhase.KEEP_GOING,
-                keepGoingStartedAtEpochMs = existing.keepGoingStartedAtEpochMs ?: now,
-                pausedAtEpochMs = null,
-                accumulatedPausedMs = existing.accumulatedPausedMs + extraPaused
-            )
-        )
+    suspend fun changeSlot(id: String, change: (SlotEntity) -> SlotEntity) = database.withTransaction {
+        dao.slot(id)?.let { dao.updateSlot(change(it).copy(updatedAtEpochMs = now())) }
     }
 
-    suspend fun togglePauseActiveSession() {
-        val existing = dao.getActiveSessionOnce() ?: return
-        val now = timeProvider.nowEpochMs()
-        val updated = if (existing.pausedAtEpochMs == null) {
-            existing.copy(pausedAtEpochMs = now)
-        } else {
-            val pausedDelta = (now - existing.pausedAtEpochMs).coerceAtLeast(0L)
-            existing.copy(
-                pausedAtEpochMs = null,
-                accumulatedPausedMs = existing.accumulatedPausedMs + pausedDelta
-            )
-        }
-        dao.saveActiveSession(updated)
-    }
-
-    suspend fun cancelActiveSession() {
-        dao.clearActiveSession()
-    }
-
-    suspend fun saveSessionAndLeave(
-        slotId: String,
-        whatIDid: String,
-        nextMove: String,
-        easiestAction: String? = null,
-        explicitDurationSeconds: Long? = null,
-        usedTimer: Boolean = false
-    ): SessionRecordEntity? {
-        return database.withTransaction {
-            val slot = dao.getSlotById(slotId) ?: return@withTransaction null
-            val settings = dao.getSettingsOnce() ?: AppSettingsEntity()
-            val now = timeProvider.nowEpochMs()
-            val active = dao.getActiveSessionOnce()
-
-            val computedUsedTimer = usedTimer || (active != null && active.slotId == slotId)
-            val durationSeconds = when {
-                explicitDurationSeconds != null -> explicitDurationSeconds.coerceAtLeast(0L)
-                active != null && active.slotId == slotId -> (active.elapsedActiveMs(now) / 1000L).coerceAtLeast(0L)
-                else -> 0L
-            }
-
-            val gapDays = GapCalculator.fullDaysElapsed(slot.lastSavedAtEpochMs, now) ?: 0
-            val wasReentry = GapCalculator.isGapReentry(
-                lastSavedAtEpochMs = slot.lastSavedAtEpochMs,
-                nowEpochMs = now,
-                thresholdDays = settings.gapThresholdDays
-            )
-
-            val cleanedNextMove = nextMove.trim().ifEmpty { slot.nextMove }
-            val cleanedWhatIDid = whatIDid.trim().ifEmpty {
-                if (computedUsedTimer && durationSeconds >= 60L) {
-                    "Picked up for ${durationSeconds / 60L} min."
-                } else {
-                    "Saved quick check-in."
-                }
-            }
-            val cleanedEasiest = easiestAction?.trim()?.ifEmpty { null } ?: slot.easiestAction
-
-            val record = SessionRecordEntity(
-                id = UUID.randomUUID().toString(),
-                slotId = slot.id,
-                recordedAtEpochMs = now,
-                durationSeconds = durationSeconds,
-                usedTimer = computedUsedTimer,
-                whatIDid = cleanedWhatIDid,
-                nextMoveSet = cleanedNextMove,
-                easiestActionAtSave = cleanedEasiest,
-                wasReentryAfterGap = wasReentry,
-                gapDaysBeforeSession = gapDays,
-                photoAttachedAtSave = !slot.photoFileName.isNullOrBlank()
-            )
-            dao.insertRecordIgnore(record)
-
-            val totalCount = dao.countRecordsForSlot(slot.id)
-            dao.updateSlot(
-                slot.copy(
-                    lastDid = cleanedWhatIDid,
-                    nextMove = cleanedNextMove,
-                    easiestAction = cleanedEasiest,
-                    lastSavedAtEpochMs = now,
-                    totalSessions = totalCount,
-                    updatedAtEpochMs = now
-                )
-            )
-            if (active != null && active.slotId == slotId) {
-                dao.clearActiveSession()
-            }
-            record
-        }
-    }
-
-    suspend fun createSlot(
-        title: String,
-        iconKey: String,
-        nextMove: String,
-        easiestAction: String,
-        lastDid: String = ""
-    ): SlotEntity {
-        return database.withTransaction {
-            val now = timeProvider.nowEpochMs()
-            val cleanNext = nextMove.trim()
-            val cleanEasiest = easiestAction.trim().ifEmpty { cleanNext }
-            val slot = SlotEntity(
-                id = UUID.randomUUID().toString(),
-                title = title.trim(),
-                iconKey = iconKey.ifBlank { "box" },
-                lastDid = lastDid.trim(),
-                nextMove = cleanNext,
-                easiestAction = cleanEasiest,
-                photoFileName = null,
-                lastSavedAtEpochMs = null,
-                totalSessions = 0,
-                isArchived = false,
-                sortOrder = dao.nextSortOrder(),
-                createdAtEpochMs = now,
-                updatedAtEpochMs = now
-            )
-            dao.insertSlotIgnore(slot)
-            dao.saveSettings(
-                (dao.getSettingsOnce() ?: AppSettingsEntity()).copy(selectedSlotId = slot.id)
-            )
-            slot
-        }
-    }
-
-    suspend fun updateSlotDetails(
-        slotId: String,
-        title: String,
-        iconKey: String,
-        lastDid: String,
-        nextMove: String,
-        easiestAction: String
-    ) {
-        val existing = dao.getSlotById(slotId) ?: return
-        val now = timeProvider.nowEpochMs()
-        dao.updateSlot(
-            existing.copy(
-                title = title.trim().ifEmpty { existing.title },
-                iconKey = iconKey.ifBlank { existing.iconKey },
-                lastDid = lastDid.trim(),
-                nextMove = nextMove.trim().ifEmpty { existing.nextMove },
-                easiestAction = easiestAction.trim().ifEmpty { nextMove.trim().ifEmpty { existing.easiestAction } },
-                updatedAtEpochMs = now
-            )
-        )
-    }
-
-    suspend fun setSlotPhoto(slotId: String, newPhotoFileName: String?): String? {
-        val existing = dao.getSlotById(slotId) ?: return null
-        val previous = existing.photoFileName
-        dao.updateSlot(
-            existing.copy(
-                photoFileName = newPhotoFileName,
-                updatedAtEpochMs = timeProvider.nowEpochMs()
-            )
-        )
+    suspend fun setSlotPhoto(slotId: String, fileName: String?): String? {
+        val previous = dao.slot(slotId)?.photoFileName
+        changeSlot(slotId) { it.copy(photoFileName = fileName) }
         return previous
     }
 
-    suspend fun archiveSlot(slotId: String) {
-        database.withTransaction {
-            val slot = dao.getSlotById(slotId) ?: return@withTransaction
-            dao.updateSlot(
-                slot.copy(
-                    isArchived = true,
-                    updatedAtEpochMs = timeProvider.nowEpochMs()
-                )
-            )
-            val settings = dao.getSettingsOnce() ?: AppSettingsEntity()
-            if (settings.selectedSlotId == slotId) {
-                val nextActive = dao.getActiveSlotsOnce().firstOrNull()?.id
-                dao.saveSettings(settings.copy(selectedSlotId = nextActive))
-            }
-            val active = dao.getActiveSessionOnce()
-            if (active != null && active.slotId == slotId) {
-                dao.clearActiveSession()
-            }
+    suspend fun moveSlot(id: String, delta: Int) = database.withTransaction {
+        val active = dao.slots().filter { !it.isArchived }.toMutableList()
+        val from = active.indexOfFirst { it.id == id }
+        val to = from + delta
+        if (from == -1 || to !in active.indices) return@withTransaction
+        active.add(to, active.removeAt(from))
+        active.forEachIndexed { i, slot ->
+            if (slot.sortOrder != i) dao.updateSlot(slot.copy(sortOrder = i, updatedAtEpochMs = now()))
         }
     }
 
-    suspend fun restoreSlot(slotId: String) {
-        database.withTransaction {
-            val slot = dao.getSlotById(slotId) ?: return@withTransaction
-            dao.updateSlot(
-                slot.copy(
-                    isArchived = false,
-                    updatedAtEpochMs = timeProvider.nowEpochMs()
-                )
-            )
-            val settings = dao.getSettingsOnce() ?: AppSettingsEntity()
-            if (settings.selectedSlotId == null) {
-                dao.saveSettings(settings.copy(selectedSlotId = slotId))
-            }
-        }
+    // Going and coming back
+
+    suspend fun markShown(setId: String) {
+        dao.set(setId)?.let { dao.updateSet(it.set.copy(lastShownAtEpochMs = now())) }
     }
 
-    suspend fun exportBackupJson(): String {
-        val slots = dao.getAllSlotsOnce()
-        val records = dao.getAllRecordsOnce()
-        val settings = dao.getSettingsOnce() ?: AppSettingsEntity()
-        val payload = BackupPayload(
-            exportedAtEpochMs = timeProvider.nowEpochMs(),
-            gapThresholdDays = settings.gapThresholdDays,
-            selectedSlotId = settings.selectedSlotId,
-            slots = slots.map { s ->
+    suspend fun go(slotId: String, setId: String?) {
+        dao.slot(slotId)?.let { dao.updateSlot(it.copy(goSetId = setId, goAtEpochMs = now())) }
+    }
+
+    /** Logs it and returns the record with the set whose ending is now unlocked, if there is one. */
+    suspend fun didIt(slotId: String): Pair<SessionRecordEntity, FutureSet?>? = database.withTransaction {
+        val slot = dao.slot(slotId) ?: return@withTransaction null
+        val earned = FutureRules.earned(slot, dao.setsFor(slotId), now())
+        val record = SessionRecordEntity(newId(), slotId, now(), nextMoveSet = slot.nextMove)
+        dao.insertRecord(record)
+        dao.updateSlot(
+            slot.copy(lastSavedAtEpochMs = now(), goSetId = null, goAtEpochMs = null, updatedAtEpochMs = now())
+        )
+        earned?.let { dao.updateSet(it.set.copy(lastDoneAtEpochMs = now())) }
+        record to earned
+    }
+
+    /** Blank fields leave the old notes alone. */
+    suspend fun noteWhereIStopped(recordId: String, stopped: String, nextMove: String) = database.withTransaction {
+        val record = dao.record(recordId) ?: return@withTransaction
+        val slot = dao.slot(record.slotId) ?: return@withTransaction
+        val did = stopped.trim()
+        val next = nextMove.trim().ifEmpty { slot.nextMove }
+        dao.updateRecord(record.copy(whatIDid = did, nextMoveSet = next))
+        dao.updateSlot(slot.copy(lastDid = did.ifEmpty { slot.lastDid }, nextMove = next, updatedAtEpochMs = now()))
+    }
+
+    // Sets
+
+    suspend fun createSet(slotId: String, parts: List<Pair<String, String?>>, createdAt: Long = now()): String =
+        database.withTransaction {
+            val id = newId()
+            dao.insertSet(FutureSetEntity(id, slotId, createdAtEpochMs = createdAt, updatedAtEpochMs = now()))
+            parts.forEachIndexed { i, (text, image) -> dao.putPart(FuturePartEntity(newId(), id, i, text, image)) }
+            id
+        }
+
+    suspend fun createSets(slotId: String, sets: List<List<String>>) = database.withTransaction {
+        val t = now()
+        sets.forEachIndexed { i, parts -> createSet(slotId, parts.map { it to null }, t - i) }
+    }
+
+    private suspend fun touch(setId: String) {
+        dao.set(setId)?.let { dao.updateSet(it.set.copy(updatedAtEpochMs = now())) }
+    }
+
+    suspend fun star(setId: String, on: Boolean) {
+        dao.set(setId)?.let { dao.updateSet(it.set.copy(starred = on, updatedAtEpochMs = now())) }
+    }
+
+    suspend fun addParts(setId: String, images: List<String?>) = database.withTransaction {
+        val start = (dao.set(setId)?.parts?.maxOfOrNull { it.position } ?: -1) + 1
+        images.forEachIndexed { i, image -> dao.putPart(FuturePartEntity(newId(), setId, start + i, "", image)) }
+        touch(setId)
+    }
+
+    /** New pictures go to parts that have none yet, in order, and then become parts of their own. */
+    suspend fun attachImages(setId: String, images: List<String>) = database.withTransaction {
+        val left = images.toMutableList()
+        dao.set(setId)?.parts?.filter { it.imageFile == null }?.forEach { part ->
+            if (left.isNotEmpty()) dao.putPart(part.copy(imageFile = left.removeAt(0)))
+        }
+        addParts(setId, left)
+    }
+
+    suspend fun changePart(partId: String, change: (FuturePartEntity) -> FuturePartEntity) = database.withTransaction {
+        val part = dao.part(partId) ?: return@withTransaction
+        dao.putPart(change(part))
+        touch(part.setId)
+    }
+
+    suspend fun removePart(partId: String) = database.withTransaction {
+        val part = dao.part(partId) ?: return@withTransaction
+        dao.deletePart(partId)
+        touch(part.setId)
+    }
+
+    suspend fun movePart(partId: String, delta: Int) = database.withTransaction {
+        val part = dao.part(partId) ?: return@withTransaction
+        val parts = dao.set(part.setId)?.parts?.toMutableList() ?: return@withTransaction
+        val from = parts.indexOfFirst { it.id == partId }
+        val to = from + delta
+        if (to !in parts.indices) return@withTransaction
+        parts.add(to, parts.removeAt(from))
+        parts.forEachIndexed { i, p -> if (p.position != i) dao.putPart(p.copy(position = i)) }
+        touch(part.setId)
+    }
+
+    suspend fun deleteIfEmpty(setId: String) {
+        if (dao.set(setId)?.filled?.isEmpty() == true) dao.deleteSet(setId)
+    }
+
+    /** Pictures no card uses any more: deleted cards, and shares that were never finished. */
+    suspend fun cleanImages() {
+        val images = cardImages ?: return
+        val used = dao.sets().flatMap { s -> s.rawParts.mapNotNull { it.imageFile } }.toSet()
+        images.names().filter { it !in used }.forEach(images::deletePhoto)
+    }
+
+    // Backup
+
+    suspend fun exportBackupJson(): String = BackupJsonCodec.encode(
+        BackupPayload(
+            exportedAtEpochMs = now(),
+            gapThresholdDays = currentSettings().gapThresholdDays,
+            slots = dao.slots().map { s ->
                 BackupSlot(
-                    id = s.id,
-                    title = s.title,
-                    iconKey = s.iconKey,
-                    lastDid = s.lastDid,
-                    nextMove = s.nextMove,
-                    easiestAction = s.easiestAction,
-                    lastSavedAtEpochMs = s.lastSavedAtEpochMs,
-                    totalSessions = s.totalSessions,
-                    isArchived = s.isArchived,
-                    sortOrder = s.sortOrder,
-                    createdAtEpochMs = s.createdAtEpochMs,
-                    updatedAtEpochMs = s.updatedAtEpochMs
+                    s.id, s.title, s.iconKey, s.lastDid, s.nextMove, s.easiestAction, s.lastSavedAtEpochMs,
+                    s.isArchived, s.sortOrder, s.createdAtEpochMs, s.updatedAtEpochMs
                 )
             },
-            records = records.map { r ->
-                BackupRecord(
-                    id = r.id,
-                    slotId = r.slotId,
-                    recordedAtEpochMs = r.recordedAtEpochMs,
-                    durationSeconds = r.durationSeconds,
-                    usedTimer = r.usedTimer,
-                    whatIDid = r.whatIDid,
-                    nextMoveSet = r.nextMoveSet,
-                    easiestActionAtSave = r.easiestActionAtSave,
-                    wasReentryAfterGap = r.wasReentryAfterGap,
-                    gapDaysBeforeSession = r.gapDaysBeforeSession,
-                    photoAttachedAtSave = r.photoAttachedAtSave
-                )
+            records = dao.records().map { r ->
+                BackupRecord(r.id, r.slotId, r.recordedAtEpochMs, r.durationSeconds, r.whatIDid, r.nextMoveSet)
             }
         )
-        return BackupJsonCodec.encode(payload)
-    }
+    )
 
     suspend fun importBackupJson(rawJson: String): Result<ImportSummary> {
-        val parsed = BackupJsonCodec.decode(rawJson)
-        if (parsed is BackupParseResult.Error) {
-            return Result.failure(IllegalArgumentException(parsed.message))
+        val payload = when (val parsed = BackupJsonCodec.decode(rawJson)) {
+            is BackupParseResult.Error -> return Result.failure(IllegalArgumentException(parsed.message))
+            is BackupParseResult.Success -> parsed.payload
         }
-        val payload = (parsed as BackupParseResult.Success).payload
-        return try {
-            val summary = database.withTransaction {
-                var slotsAdded = 0
-                var slotsUpdated = 0
-                var slotsUnchanged = 0
-                var recordsAdded = 0
-                var recordsSkipped = 0
-
-                val knownSlotIds = dao.getAllSlotsOnce().map { it.id }.toMutableSet()
-                val affectedSlotIds = mutableSetOf<String>()
-
-                payload.slots.forEach { incoming ->
-                    val existing = dao.getSlotById(incoming.id)
-                    if (existing == null) {
-                        dao.insertSlotIgnore(
-                            SlotEntity(
-                                id = incoming.id,
-                                title = incoming.title,
-                                iconKey = incoming.iconKey,
-                                lastDid = incoming.lastDid,
-                                nextMove = incoming.nextMove,
-                                easiestAction = incoming.easiestAction,
-                                photoFileName = null,
-                                lastSavedAtEpochMs = incoming.lastSavedAtEpochMs,
-                                totalSessions = incoming.totalSessions,
-                                isArchived = incoming.isArchived,
-                                sortOrder = incoming.sortOrder,
-                                createdAtEpochMs = incoming.createdAtEpochMs,
-                                updatedAtEpochMs = incoming.updatedAtEpochMs
-                            )
-                        )
-                        knownSlotIds += incoming.id
-                        affectedSlotIds += incoming.id
-                        slotsAdded++
-                    } else if (incoming.updatedAtEpochMs > existing.updatedAtEpochMs) {
-                        dao.updateSlot(
-                            existing.copy(
-                                title = incoming.title,
-                                iconKey = incoming.iconKey,
-                                lastDid = incoming.lastDid,
-                                nextMove = incoming.nextMove,
-                                easiestAction = incoming.easiestAction,
-                                // Never wipe local photo path on text-only JSON reimport.
-                                photoFileName = existing.photoFileName,
-                                isArchived = incoming.isArchived,
-                                sortOrder = incoming.sortOrder,
-                                updatedAtEpochMs = incoming.updatedAtEpochMs
-                            )
-                        )
-                        affectedSlotIds += incoming.id
-                        slotsUpdated++
-                    } else {
-                        slotsUnchanged++
-                    }
-                }
-
-                payload.records.forEach { incomingRec ->
-                    if (incomingRec.slotId !in knownSlotIds) {
-                        recordsSkipped++
-                        return@forEach
-                    }
-                    val rowId = dao.insertRecordIgnore(
-                        SessionRecordEntity(
-                            id = incomingRec.id,
-                            slotId = incomingRec.slotId,
-                            recordedAtEpochMs = incomingRec.recordedAtEpochMs,
-                            durationSeconds = incomingRec.durationSeconds,
-                            usedTimer = incomingRec.usedTimer,
-                            whatIDid = incomingRec.whatIDid,
-                            nextMoveSet = incomingRec.nextMoveSet,
-                            easiestActionAtSave = incomingRec.easiestActionAtSave,
-                            wasReentryAfterGap = incomingRec.wasReentryAfterGap,
-                            gapDaysBeforeSession = incomingRec.gapDaysBeforeSession,
-                            photoAttachedAtSave = incomingRec.photoAttachedAtSave
-                        )
+        return runCatching {
+            database.withTransaction {
+                var added = 0; var updated = 0; var same = 0; var records = 0; var skipped = 0
+                payload.slots.forEach { s ->
+                    val old = dao.slot(s.id)
+                    val base = old ?: SlotEntity(
+                        id = s.id, title = s.title, iconKey = s.iconKey, nextMove = s.nextMove,
+                        createdAtEpochMs = s.createdAtEpochMs, updatedAtEpochMs = s.updatedAtEpochMs
                     )
-                    if (rowId == -1L) {
-                        recordsSkipped++
-                    } else {
-                        recordsAdded++
-                        affectedSlotIds += incomingRec.slotId
-                    }
-                }
-
-                affectedSlotIds.forEach { sid ->
-                    val slot = dao.getSlotById(sid) ?: return@forEach
-                    val exactCount = dao.countRecordsForSlot(sid)
-                    val latestTs = dao.getLatestRecordTimestampForSlot(sid)
-                    val mergedLatest = listOfNotNull(slot.lastSavedAtEpochMs, latestTs).maxOrNull()
-                    if (slot.totalSessions != exactCount || slot.lastSavedAtEpochMs != mergedLatest) {
-                        dao.updateSlot(
-                            slot.copy(
-                                totalSessions = exactCount,
-                                lastSavedAtEpochMs = mergedLatest
-                            )
-                        )
-                    }
-                }
-
-                val currentSettings = dao.getSettingsOnce() ?: AppSettingsEntity()
-                val nextSelected = currentSettings.selectedSlotId
-                    ?: payload.selectedSlotId?.takeIf { it in knownSlotIds }
-                    ?: dao.getActiveSlotsOnce().firstOrNull()?.id
-                dao.saveSettings(
-                    currentSettings.copy(
-                        selectedSlotId = nextSelected,
-                        gapThresholdDays = if (currentSettings.gapThresholdDays > 0) {
-                            currentSettings.gapThresholdDays
-                        } else {
-                            payload.gapThresholdDays
-                        }
+                    val merged = base.copy(
+                        title = s.title, iconKey = s.iconKey, lastDid = s.lastDid, nextMove = s.nextMove,
+                        easiestAction = s.easiestAction, isArchived = s.isArchived, sortOrder = s.sortOrder,
+                        lastSavedAtEpochMs = listOfNotNull(base.lastSavedAtEpochMs, s.lastSavedAtEpochMs).maxOrNull(),
+                        updatedAtEpochMs = s.updatedAtEpochMs
                     )
-                )
-
-                ImportSummary(
-                    slotsAdded = slotsAdded,
-                    slotsUpdated = slotsUpdated,
-                    slotsUnchanged = slotsUnchanged,
-                    recordsAdded = recordsAdded,
-                    recordsSkipped = recordsSkipped,
-                    sourceSchemaVersion = payload.schemaVersion
-                )
+                    when {
+                        old == null -> { dao.insertSlot(merged); added++ }
+                        s.updatedAtEpochMs > old.updatedAtEpochMs -> { dao.updateSlot(merged); updated++ }
+                        else -> same++
+                    }
+                }
+                val known = dao.slots().map { it.id }.toSet()
+                payload.records.forEach { r ->
+                    val isNew = r.slotId in known && dao.insertRecord(
+                        SessionRecordEntity(r.id, r.slotId, r.recordedAtEpochMs, r.durationSeconds, r.whatIDid, r.nextMoveSet)
+                    ) != -1L
+                    if (isNew) records++ else skipped++
+                }
+                dao.slots().forEach { s ->
+                    val latest = listOfNotNull(s.lastSavedAtEpochMs, dao.latestRecordTime(s.id)).maxOrNull()
+                    if (latest != s.lastSavedAtEpochMs) dao.updateSlot(s.copy(lastSavedAtEpochMs = latest))
+                }
+                ImportSummary(added, updated, same, records, skipped, payload.schemaVersion)
             }
-            Result.success(summary)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+    }
+
+    /** Cards and reminders from a private backup. Returns how many sets were added or updated. */
+    suspend fun importCards(sets: List<FutureSet>, reminders: List<ReminderEntity>): Int = database.withTransaction {
+        val known = dao.slots().map { it.id }.toSet()
+        var count = 0
+        sets.filter { it.set.slotId in known }.forEach { s ->
+            val old = dao.set(s.id)
+            if (old != null && old.set.updatedAtEpochMs >= s.set.updatedAtEpochMs) return@forEach
+            if (old == null) dao.insertSet(s.set) else { dao.updateSet(s.set); dao.deleteParts(s.id) }
+            s.rawParts.forEach { dao.putPart(it) }
+            count++
+        }
+        reminders.filter { it.slotId in known && dao.reminder(it.id) == null }.forEach { dao.putReminder(it) }
+        count
     }
 
     companion object {
-        const val SAMPLE_WRITING_ID = "slot-sample-writing"
-        const val SAMPLE_GUITAR_ID = "slot-sample-guitar"
-        const val SAMPLE_GYM_ID = "slot-sample-gym"
-        private const val SAMPLE_REC_WRITING_ID = "rec-sample-writing-1"
-        private const val SAMPLE_REC_GUITAR_ID = "rec-sample-guitar-1"
-        private const val SAMPLE_REC_GYM_ID = "rec-sample-gym-1"
+        const val GYM_ID = "slot-gym"
+        const val GUITAR_ID = "slot-guitar"
     }
 }

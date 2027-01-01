@@ -97,7 +97,7 @@ fun SlotEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (initial.editingSlotId == null) "NEW SAVE SLOT" else "EDIT SAVE SLOT",
+                        text = if (initial.editingSlotId == null) "NEW SLOT" else "EDIT SLOT",
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.ink
                     )
@@ -127,7 +127,7 @@ fun SlotEditorDialog(
                 )
 
                 Text(
-                    text = "1-BIT ICON",
+                    text = "PICTURE",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkSoft
                 )
@@ -166,7 +166,7 @@ fun SlotEditorDialog(
                 }
 
                 Text(
-                    text = "NEXT PHYSICAL MOVE",
+                    text = "FIRST MOVE",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkSoft
                 )
@@ -175,7 +175,7 @@ fun SlotEditorDialog(
                     onValueChange = { nextMove = it },
                     placeholder = {
                         Text(
-                            "Open the blue notebook. Read the two lines above the fold.",
+                            "The first thing your hands do.",
                             color = palette.inkMuted
                         )
                     },
@@ -189,7 +189,7 @@ fun SlotEditorDialog(
                 )
 
                 Text(
-                    text = "EASIEST RE-ENTRY ACTION (AFTER GAP)",
+                    text = "EASIER MOVE, AFTER A BREAK",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkSoft
                 )
@@ -198,7 +198,7 @@ fun SlotEditorDialog(
                     onValueChange = { easiestAction = it },
                     placeholder = {
                         Text(
-                            "Smallest friction-free step when coming back.",
+                            "Something even smaller.",
                             color = palette.inkMuted
                         )
                     },
@@ -212,14 +212,14 @@ fun SlotEditorDialog(
                 )
 
                 Text(
-                    text = "LAST THING DONE (OPTIONAL)",
+                    text = "WHERE I STOPPED (OPTIONAL)",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkSoft
                 )
                 OutlinedTextField(
                     value = lastDid,
                     onValueChange = { lastDid = it },
-                    placeholder = { Text("Optional context note", color = palette.inkMuted) },
+                    placeholder = { Text("Page 40, second verse", color = palette.inkMuted) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     singleLine = true,
                     colors = fieldColors,

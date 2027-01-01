@@ -32,7 +32,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.GapCalculator
 import com.example.data.SlotEntity
 import com.example.ui.ContinueUiState
 import com.example.ui.components.LcdPanel
@@ -53,6 +52,7 @@ fun SlotsScreen(
     onMoveDown: (String) -> Unit,
     onArchiveSlot: (String) -> Unit,
     onRestoreSlot: (String) -> Unit,
+    onDeleteSlot: (SlotEntity) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,12 +79,12 @@ fun SlotsScreen(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "SAVE SLOTS",
+                    text = "SLOTS",
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.ink
                 )
                 Text(
-                    text = "${state.activeSlots.size} active · ${state.archivedSlots.size} archived",
+                    text = "${state.activeSlots.size} active · ${state.archivedSlots.size} put away",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkMuted
                 )
@@ -109,24 +109,15 @@ fun SlotsScreen(
             if (state.activeSlots.isNotEmpty()) {
                 item {
                     Text(
-                        text = "ACTIVE CARTRIDGES · USE ARROWS TO REORDER",
+                        text = "IN USE",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.inkMuted,
                         modifier = Modifier.padding(vertical = 2.dp)
                     )
                 }
                 itemsIndexed(state.activeSlots, key = { _, slot -> slot.id }) { index, slot ->
-                    val isSelected = state.selectedSlot?.id == slot.id
-                    val gapDays = GapCalculator.fullDaysElapsed(slot.lastSavedAtEpochMs, state.nowEpochMs)
                     ActiveSlotRowCard(
                         slot = slot,
-                        isSelected = isSelected,
-                        gapDays = gapDays,
-                        isGapReentry = GapCalculator.isGapReentry(
-                            slot.lastSavedAtEpochMs,
-                            state.nowEpochMs,
-                            state.settings.gapThresholdDays
-                        ),
                         canMoveUp = index > 0,
                         canMoveDown = index < state.activeSlots.lastIndex,
                         onOpen = { onSelectSlot(slot.id) },
@@ -142,7 +133,7 @@ fun SlotsScreen(
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "ARCHIVED (HISTORY KEPT)",
+                        text = "PUT AWAY",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.inkMuted,
                         modifier = Modifier.padding(vertical = 2.dp)
@@ -152,7 +143,7 @@ fun SlotsScreen(
                     ArchivedSlotRowCard(
                         slot = slot,
                         onRestore = { onRestoreSlot(slot.id) },
-                        onEdit = { onEditSlot(slot) }
+                        onDelete = { onDeleteSlot(slot) }
                     )
                 }
             }
@@ -160,7 +151,7 @@ fun SlotsScreen(
 
         PixelRule(modifier = Modifier.padding(vertical = 8.dp))
         OliveConsoleKey(
-            label = "NEW SAVE SLOT",
+            label = "NEW SLOT",
             icon = PixelSprites.PLUS,
             onClick = onCreateSlot,
             modifier = Modifier
@@ -175,9 +166,6 @@ fun SlotsScreen(
 @Composable
 private fun ActiveSlotRowCard(
     slot: SlotEntity,
-    isSelected: Boolean,
-    gapDays: Int?,
-    isGapReentry: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onOpen: () -> Unit,
@@ -188,9 +176,9 @@ private fun ActiveSlotRowCard(
 ) {
     val palette = LocalLcdPalette.current
     LcdPanel(
-        containerColor = if (isSelected) palette.reentrySurface else palette.panel.copy(alpha = 0.62f),
-        borderColor = if (isSelected) palette.ink else palette.border,
-        borderWidth = if (isSelected) 2.dp else 1.5.dp,
+        containerColor = palette.panel.copy(alpha = 0.62f),
+        borderColor = palette.border,
+        borderWidth = 1.5.dp,
         contentPadding = PaddingValues(12.dp),
         modifier = Modifier
             .clickable(role = Role.Button, onClick = onOpen)
@@ -235,22 +223,6 @@ private fun ActiveSlotRowCard(
                         )
                     }
                 }
-                val meta = buildString {
-                    append(
-                        when (gapDays) {
-                            null -> "new"
-                            0 -> "today"
-                            else -> "${gapDays}d ago"
-                        }
-                    )
-                    if (isGapReentry) append(" · easy start")
-                    append(" · ${slot.totalSessions} saved")
-                }
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.inkMuted
-                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = slot.nextMove.ifBlank { "No move set yet." },
@@ -308,7 +280,7 @@ private fun ActiveSlotRowCard(
 private fun ArchivedSlotRowCard(
     slot: SlotEntity,
     onRestore: () -> Unit,
-    onEdit: () -> Unit
+    onDelete: () -> Unit
 ) {
     val palette = LocalLcdPalette.current
     LcdPanel(
@@ -333,16 +305,11 @@ private fun ArchivedSlotRowCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.inkSoft
                 )
-                Text(
-                    text = "${slot.totalSessions} session${if (slot.totalSessions == 1) "" else "s"} preserved",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.inkMuted
-                )
             }
             PixelIconButton(
-                sprite = PixelSprites.EDIT,
-                contentDescription = "Edit ${slot.title}",
-                onClick = onEdit,
+                sprite = PixelSprites.TRASH,
+                contentDescription = "Delete ${slot.title}",
+                onClick = onDelete,
                 iconSize = 16.dp,
                 tint = palette.inkMuted
             )

@@ -4,80 +4,111 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ContinueDao {
+    @Query("SELECT * FROM slots ORDER BY isArchived, sortOrder, createdAtEpochMs")
+    fun observeSlots(): Flow<List<SlotEntity>>
 
-    @Query("SELECT * FROM slots ORDER BY isArchived ASC, sortOrder ASC, createdAtEpochMs ASC")
-    fun observeAllSlots(): Flow<List<SlotEntity>>
+    @Query("SELECT * FROM slots ORDER BY isArchived, sortOrder, createdAtEpochMs")
+    suspend fun slots(): List<SlotEntity>
 
-    @Query("SELECT * FROM slots WHERE isArchived = 0 ORDER BY sortOrder ASC, createdAtEpochMs ASC")
-    fun observeActiveSlots(): Flow<List<SlotEntity>>
-
-    @Query("SELECT * FROM slots ORDER BY sortOrder ASC, createdAtEpochMs ASC")
-    suspend fun getAllSlotsOnce(): List<SlotEntity>
-
-    @Query("SELECT * FROM slots WHERE isArchived = 0 ORDER BY sortOrder ASC, createdAtEpochMs ASC")
-    suspend fun getActiveSlotsOnce(): List<SlotEntity>
-
-    @Query("SELECT * FROM slots WHERE id = :id LIMIT 1")
-    suspend fun getSlotById(id: String): SlotEntity?
-
-    @Query("SELECT COUNT(*) FROM slots")
-    suspend fun countSlots(): Int
+    @Query("SELECT * FROM slots WHERE id = :id")
+    suspend fun slot(id: String): SlotEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertSlotIgnore(slot: SlotEntity): Long
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSlot(slot: SlotEntity)
+    suspend fun insertSlot(slot: SlotEntity): Long
 
     @Update
     suspend fun updateSlot(slot: SlotEntity)
+
+    @Query("DELETE FROM slots WHERE id = :id")
+    suspend fun deleteSlot(id: String)
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM slots")
     suspend fun nextSortOrder(): Int
 
     @Query("SELECT * FROM session_records ORDER BY recordedAtEpochMs DESC")
-    fun observeAllRecords(): Flow<List<SessionRecordEntity>>
-
-    @Query("SELECT * FROM session_records WHERE slotId = :slotId ORDER BY recordedAtEpochMs DESC")
-    fun observeRecordsForSlot(slotId: String): Flow<List<SessionRecordEntity>>
+    fun observeRecords(): Flow<List<SessionRecordEntity>>
 
     @Query("SELECT * FROM session_records ORDER BY recordedAtEpochMs DESC")
-    suspend fun getAllRecordsOnce(): List<SessionRecordEntity>
+    suspend fun records(): List<SessionRecordEntity>
 
-    @Query("SELECT * FROM session_records WHERE id = :id LIMIT 1")
-    suspend fun getRecordById(id: String): SessionRecordEntity?
+    @Query("SELECT * FROM session_records WHERE id = :id")
+    suspend fun record(id: String): SessionRecordEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertRecordIgnore(record: SessionRecordEntity): Long
+    suspend fun insertRecord(record: SessionRecordEntity): Long
 
-    @Query("SELECT COUNT(*) FROM session_records WHERE slotId = :slotId")
-    suspend fun countRecordsForSlot(slotId: String): Int
+    @Update
+    suspend fun updateRecord(record: SessionRecordEntity)
+
+    @Query("DELETE FROM session_records WHERE id = :id")
+    suspend fun deleteRecord(id: String)
 
     @Query("SELECT MAX(recordedAtEpochMs) FROM session_records WHERE slotId = :slotId")
-    suspend fun getLatestRecordTimestampForSlot(slotId: String): Long?
+    suspend fun latestRecordTime(slotId: String): Long?
 
-    @Query("SELECT * FROM active_session WHERE id = 1 LIMIT 1")
-    fun observeActiveSession(): Flow<ActiveSessionEntity?>
+    @Transaction
+    @Query("SELECT * FROM future_sets ORDER BY createdAtEpochMs DESC, id")
+    fun observeSets(): Flow<List<FutureSet>>
 
-    @Query("SELECT * FROM active_session WHERE id = 1 LIMIT 1")
-    suspend fun getActiveSessionOnce(): ActiveSessionEntity?
+    @Transaction
+    @Query("SELECT * FROM future_sets ORDER BY createdAtEpochMs DESC, id")
+    suspend fun sets(): List<FutureSet>
+
+    @Transaction
+    @Query("SELECT * FROM future_sets WHERE slotId = :slotId")
+    suspend fun setsFor(slotId: String): List<FutureSet>
+
+    @Transaction
+    @Query("SELECT * FROM future_sets WHERE id = :id")
+    suspend fun set(id: String): FutureSet?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSet(set: FutureSetEntity): Long
+
+    @Update
+    suspend fun updateSet(set: FutureSetEntity)
+
+    @Query("DELETE FROM future_sets WHERE id = :id")
+    suspend fun deleteSet(id: String)
+
+    @Query("SELECT * FROM future_parts WHERE id = :id")
+    suspend fun part(id: String): FuturePartEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun saveActiveSession(session: ActiveSessionEntity)
+    suspend fun putPart(part: FuturePartEntity)
 
-    @Query("DELETE FROM active_session WHERE id = 1")
-    suspend fun clearActiveSession()
+    @Query("DELETE FROM future_parts WHERE id = :id")
+    suspend fun deletePart(id: String)
 
-    @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
+    @Query("DELETE FROM future_parts WHERE setId = :setId")
+    suspend fun deleteParts(setId: String)
+
+    @Query("SELECT * FROM reminders ORDER BY minuteOfDay")
+    fun observeReminders(): Flow<List<ReminderEntity>>
+
+    @Query("SELECT * FROM reminders ORDER BY minuteOfDay")
+    suspend fun reminders(): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders WHERE id = :id")
+    suspend fun reminder(id: String): ReminderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putReminder(reminder: ReminderEntity)
+
+    @Query("DELETE FROM reminders WHERE id = :id")
+    suspend fun deleteReminder(id: String)
+
+    @Query("SELECT * FROM app_settings WHERE id = 1")
     fun observeSettings(): Flow<AppSettingsEntity?>
 
-    @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
-    suspend fun getSettingsOnce(): AppSettingsEntity?
+    @Query("SELECT * FROM app_settings WHERE id = 1")
+    suspend fun settings(): AppSettingsEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveSettings(settings: AppSettingsEntity)

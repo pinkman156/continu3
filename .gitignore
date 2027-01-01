@@ -17,3 +17,7 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+
+# Private: the repo is public. Copies are in the project folder.
+/app/personal.keystore
+/app/src/main/assets/starters.txt

@@ -32,7 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.example.data.GapCalculator
+import com.example.data.formatDurationMmSs
 import com.example.data.SessionRecordEntity
 import com.example.data.SlotEntity
 import com.example.ui.ContinueUiState
@@ -56,7 +56,7 @@ fun HistoryScreen(
     BackHandler(onBack = onBack)
     val palette = LocalLcdPalette.current
     val slotsById = remember(state.allSlots) { state.allSlots.associateBy { it.id } }
-    val records = state.filteredHistoryRecords
+    val records = state.shownRecords
     val dateFormatter = remember { SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault()) }
 
     Column(
@@ -84,7 +84,7 @@ fun HistoryScreen(
                     color = palette.ink
                 )
                 Text(
-                    text = "${records.size} saved record${if (records.size == 1) "" else "s"} · nothing resets",
+                    text = "What you did, newest first",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.inkMuted
                 )
@@ -102,14 +102,14 @@ fun HistoryScreen(
             item {
                 FilterChipLcd(
                     label = "ALL",
-                    selected = state.historyFilterSlotId == null,
+                    selected = state.historyFilter == null,
                     onClick = { onSelectFilter(null) }
                 )
             }
             items(state.allSlots, key = { it.id }) { slot ->
                 FilterChipLcd(
                     label = if (slot.isArchived) "${slot.title} (arch)" else slot.title,
-                    selected = state.historyFilterSlotId == slot.id,
+                    selected = state.historyFilter == slot.id,
                     onClick = { onSelectFilter(slot.id) }
                 )
             }
@@ -227,23 +227,9 @@ private fun HistoryRecordCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (record.wasReentryAfterGap) {
-                    Box(
-                        modifier = Modifier
-                            .background(palette.reentrySurface, RoundedCornerShape(3.dp))
-                            .border(1.dp, palette.accent, RoundedCornerShape(3.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "RETURNED AFTER ${record.gapDaysBeforeSession}D",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accent
-                        )
-                    }
-                }
-                if (record.usedTimer && record.durationSeconds > 0L) {
+                if (record.durationSeconds > 0L) {
                     Text(
-                        text = GapCalculator.formatDurationMmSs(record.durationSeconds),
+                        text = formatDurationMmSs(record.durationSeconds),
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.inkSoft
                     )

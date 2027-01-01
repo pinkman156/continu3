@@ -17,10 +17,14 @@ data class LocalPhotoStats(
     val totalBytes: Long
 )
 
-class PhotoStorage(private val context: Context) {
+class PhotoStorage(
+    private val context: Context,
+    private val dirName: String = PHOTOS_DIR_NAME,
+    private val maxEdge: Int = MAX_EDGE_PX
+) {
 
     private val photosDir: File
-        get() = File(context.filesDir, PHOTOS_DIR_NAME).apply {
+        get() = File(context.filesDir, dirName).apply {
             if (!exists()) mkdirs()
         }
 
@@ -40,13 +44,13 @@ class PhotoStorage(private val context: Context) {
                     return@withContext null
                 }
 
-                val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, MAX_EDGE_PX)
+                val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
                 val rawBitmap = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts)
                     ?: return@withContext null
 
                 val rotated = applyExifOrientation(tempFile.absolutePath, rawBitmap)
-                val scaled = scaleDownIfNeeded(rotated, MAX_EDGE_PX)
+                val scaled = scaleDownIfNeeded(rotated, maxEdge)
 
                 val fileName = "slot_${sanitizeId(slotId)}_${UUID.randomUUID().toString().take(8)}.jpg"
                 val destFile = File(photosDir, fileName)
@@ -91,6 +95,10 @@ class PhotoStorage(private val context: Context) {
         if (fileName.isNullOrBlank()) return false
         return safeFile(fileName)?.exists() == true
     }
+
+    fun file(fileName: String): File? = safeFile(fileName)
+
+    fun names(): List<String> = photosDir.list()?.toList() ?: emptyList()
 
     fun getLocalPhotoStats(): LocalPhotoStats {
         val files = photosDir.listFiles()?.filter { it.isFile } ?: emptyList()
@@ -155,6 +163,8 @@ class PhotoStorage(private val context: Context) {
     }
 
     companion object {
+        const val CARDS_DIR_NAME = "future_images"
+        const val CARDS_MAX_EDGE_PX = 2400
         private const val PHOTOS_DIR_NAME = "slot_photos"
         private const val MAX_EDGE_PX = 1280
         private const val JPEG_QUALITY = 82

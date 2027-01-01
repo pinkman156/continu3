@@ -327,37 +327,6 @@ fun PixelIconButton(
 }
 
 @Composable
-fun LcdPixelProgressBar(
-    progress: Float,
-    modifier: Modifier = Modifier,
-    segments: Int = 18
-) {
-    val palette = LocalLcdPalette.current
-    val clamped = progress.coerceIn(0f, 1f)
-    val litCount = (clamped * segments).toInt().coerceIn(0, segments)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(14.dp)
-            .border(1.5.dp, palette.ink, RoundedCornerShape(3.dp))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        repeat(segments) { idx ->
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .background(
-                        color = if (idx < litCount) palette.oliveTop else palette.dotGhost.copy(alpha = 0.35f)
-                    )
-            )
-        }
-    }
-}
-
-@Composable
 fun SlotPhotoPreview(
     photoFileName: String?,
     photoStorage: PhotoStorage,
@@ -397,7 +366,7 @@ fun SlotPhotoPreview(
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = "LOCAL PHOTO",
+                    text = "PHOTO",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.ink
                 )
